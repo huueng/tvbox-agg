@@ -1406,6 +1406,38 @@ def fetch_libretv_sources(data_dir, max_age_days=7, log=print):
     return srcs, lives
 
 
+def merge_libretv_seeds(seeds_path, data_dir, log=print):
+    """把 LibreTV 专用源里的 CMS 同步进源库
+
+    LibreTV 的每个 source 就是一个苹果CMS接口（`/api.php/provide/vod`），
+    和 TVBox 的 type=1 **完全通用** —— 实测 ac=list 能拿到 40~50 个分类。
+    所以不能只塞进 /libretv，要当成普通采集站参与体检、筛选和所有输出档。
+    """
+    srcs, _lives = fetch_libretv_sources(data_dir, log=log)
+    if not srcs:
+        return 0
+    try:
+        with open(seeds_path, encoding="utf-8") as f:
+            doc = json.load(f)
+    except Exception:
+        doc = {"sources": []}
+    items = doc.get("sources") or []
+    have = {str(x.get("api") or "").rstrip("/") for x in items}
+    n = 0
+    for x in srcs:
+        api = str(x.get("url") or "").strip()
+        if not api or api.rstrip("/") in have:
+            continue
+        items.append({"name": x.get("name") or api, "api": api,
+                      "from": "libretv", "src_name": "LibreTV 专用源"})
+        have.add(api.rstrip("/"))
+        n += 1
+    if n:
+        doc["sources"] = items
+        ST.save_file(seeds_path, doc)
+    return n
+
+
 def build_libretv(cfg_name, sites, max_sources=100):
     """LibreTV-SourceList v2：只吃 type=1，不吃 spider/XML"""
     picked = [s for s in sites if s["type"] == 1][:max_sources]
@@ -2357,6 +2389,14 @@ def run_pipeline(seeds_path=None, out_dir=None, workers=3, timeout=20,
     out_dir = out_dir or os.path.join(HERE, "out")
     state_path = state_path or os.path.join(HERE, "state.json")
     t0 = time.time()
+    # LibreTV 专用源里的 CMS 和 TVBox 的 type=1 完全通用，先并进源库再走正常流程
+    try:
+        _n_ltv = merge_libretv_seeds(
+            seeds_path, os.path.dirname(os.path.abspath(seeds_path)), log=log)
+        if _n_ltv:
+            log("  LibreTV 专用源：%d 个 CMS 并入源库（参与体检和所有输出档）" % _n_ltv)
+    except Exception as e:                              # noqa: BLE001
+        log("  并入 LibreTV 源失败：%s" % e)
 
     try:
         with open(seeds_path, encoding="utf-8") as _sf:
@@ -2558,24 +2598,15 @@ def run_pipeline(seeds_path=None, out_dir=None, workers=3, timeout=20,
     ltv = build_libretv(cfg_name, included,
                         max_sources=int(stg.get("ltv_cms") or 100))          # LibreTV 只吃 CMS，直连上游
 
-    # 合并「LibreTV 专用源」：用户在配置接口里加的 libretv-sources.json
+    # LibreTV 专用源的 sources 已经在 merge_libretv_seeds 里进了源库，
+    # 这里只补 liveSources（直播列表不走站点体检那套）
     try:
-        _lsrc, _llive = fetch_libretv_sources(data_dir, log=log)
-        if _lsrc:
-            _have = {x.get("url") for x in ltv.get("sources") or []}
-            _add = 0
-            for x in _lsrc:
-                if x.get("url") and x["url"] not in _have:
-                    ltv["sources"].append(x)
-                    _have.add(x["url"])
-                    _add += 1
-            log("  LibreTV 专用源：并入 %d 条点播（已跳过重复 %d）"
-                % (_add, len(_lsrc) - _add))
+        _lsrc, _llive = fetch_libretv_sources(data_dir, log=lambda m: None)
         if _llive:
             ltv["liveSources"] = (_llive + list(ltv.get("liveSources") or []))[:200]
             log("  LibreTV 专用源：并入 %d 条直播" % len(_llive))
     except Exception as e:                              # noqa: BLE001
-        log("  合并 LibreTV 专用源失败：%s" % e)
+        log("  合并 LibreTV 直播源失败：%s" % e)
     # 默认档给影视仓：实测它支持 type0/1 + jar + py，不支持 js
     tvbox = build_shell_profile(cfg_name, included, {}, proxy_base,
                                 kinds=("jar", "py"), label="默认",
