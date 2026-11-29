@@ -325,6 +325,14 @@ td.ops .mini{margin-right:2px}
   <table id="liveConfigs"></table>
 </div>
 
+<div class="card" id="reviveCard" style="display:none">
+  <h2>复活池 <span class="mut">（解析失败被移出的接口，会自动重试）</span></h2>
+  <div class="mut" style="margin-bottom:8px;font-size:12px">
+    连续失败达上限后不会真删，而是挪到这里：每轮聚合挑一个最久没试过的重试，
+    通了就自动回主列表。也可以手动点「立即重试」。
+  </div>
+  <table id="reviveTable" class="tight"></table>
+</div>
 </section>
     <section data-panel="settings"><div class="card">
   <h2>设置 <span class="mut">（保存后下一轮聚合生效，不用重启）</span></h2>
@@ -400,6 +408,7 @@ td.ops .mini{margin-right:2px}
     首站只能有一个：豆瓣、网盘，或者都不用。网盘的令牌只存在容器里，不会写进导出的备份文件。
   </div>
   <div class="setv">
+    <div class="si"><span>输出网盘站点(1开/0关)</span><input id="s_alist_site" type="number" min="0" max="1"></div>
     <div class="si"><span>首站</span><select id="s_home_site" style="width:170px">
       <option value="douban">豆瓣（影视墙，海报好看）</option>
       <option value="alist">网盘（自己的片子放第一）</option>
@@ -676,7 +685,7 @@ function renderInner(o){
   const cDedup = c => c.deduped ?? Math.max(0, cProbed(c) - cMerged(c));
 
   const st = o.settings || {};
-  for(const k of ['active_max','merge_room','probe_budget','max_seeds','max_categories','embed_lives','stamp_name','douban_first','stamp_suffix','ext_default','ext_all','ltv_cms','bench_latency','bench_every','config_days','config_max_fail','auto_floor','max_configs','auto_promote','zero_bench','max_per_asset','live_max_test','live_active_n','live_drop_seg_bad','live_tomb_days','live_tomb_max_fail','bench_days','live_auto_promote','live_big_days','live_small_days','live_bench_days','speed_hours','interval_hours','live_lines_per','interval_mode','daily_at','update_mirror','home_site','custom_path','custom_name','custom_home','custom_on','custom_cms','custom_jar','custom_py','custom_js','custom_pan'])
+  for(const k of ['active_max','merge_room','probe_budget','max_seeds','max_categories','embed_lives','stamp_name','douban_first','stamp_suffix','ext_default','ext_all','ltv_cms','bench_latency','bench_every','config_days','config_max_fail','auto_floor','max_configs','auto_promote','zero_bench','max_per_asset','live_max_test','live_active_n','live_drop_seg_bad','live_tomb_days','live_tomb_max_fail','bench_days','live_auto_promote','live_big_days','live_small_days','live_bench_days','speed_hours','interval_hours','live_lines_per','interval_mode','daily_at','update_mirror','home_site','alist_site','custom_path','custom_name','custom_home','custom_on','custom_cms','custom_jar','custom_py','custom_js','custom_pan'])
     if(document.getElementById('s_' + k)) document.getElementById('s_' + k).value = st[k] ?? '';
   document.getElementById('daysHint').textContent = st.config_days || 5;
 
@@ -748,6 +757,7 @@ function renderInner(o){
       : '<tr><td class="mut">没有问题，这里是空的</td></tr>';
   loadGate();
 
+  drawRevive(o);
   loadGate();
   const cp = (o.settings && o.settings.custom_path) ? ('/' + o.settings.custom_path) : '/custom';
   const eps = [
@@ -769,7 +779,7 @@ function renderInner(o){
     const st = c.stats || {};
     return (st.cms || 0) + (st.jar || 0) + (st.js || 0) + (st.py || 0);
   };
-  const allCfgs = (o.configs || []).slice().sort((a, b) => {
+  const allCfgs = (o.configs || []).filter(c => c.tier !== 'dead').slice().sort((a, b) => {
     const ta = a.tier === 'bench' ? 1 : 0, tb = b.tier === 'bench' ? 1 : 0;
     if (ta !== tb) return ta - tb;                 // 主用在前、备用在后
     const sa = scoreOf(a), sb = scoreOf(b);
@@ -780,8 +790,11 @@ function renderInner(o){
     .sort((a, b) => ((b.stats || {}).lives || 0) - ((a.stats || {}).lives || 0));
   const actCount = allCfgs.filter(x => x.tier !== 'bench').length;
   const cfgs = allCfgs;
+  const deadCfgs = (o.configs || []).filter(c => c.tier === 'dead');
   document.getElementById('cfgHead').textContent =
-    `主用 ${actCount} / 上限 ${o.config_limit || 10} ｜ 备用 ${allCfgs.length - actCount} ｜ 含直播 ${liveCfgs.length}`;
+    `主用 ${actCount} / 上限 ${o.config_limit || 10} ｜ 备用 ${allCfgs.length - actCount}` +
+    (deadCfgs.length ? ` ｜ 复活池 ${deadCfgs.length}` : '') +
+    ` ｜ 含直播 ${liveCfgs.length}`;
   const cfgRow = (x) => {
     const s0 = x.stats || {};
     const stt = (x.ok === false && x.fail >= 1)
@@ -790,7 +803,9 @@ function renderInner(o){
     const bench = x.tier === 'bench';
     const zero = !s0.cms && !s0.jar && !s0.js && !s0.py && !s0.lives;
     const hasLive = (s0.lives || 0) > 0;
-    const kindTag = (((s0.cms || 0) + (s0.jar || 0) + (s0.js || 0) + (s0.py || 0)) > 0
+    const kindTag = (x.kind === 'libretv'
+        ? '<span class="tag">LibreTV</span>' : '') +
+      (((s0.cms || 0) + (s0.jar || 0) + (s0.js || 0) + (s0.py || 0)) > 0
         ? '<span class="tag blue">点播</span>' : '') +
       (hasLive ? `<span class="tag">直播${s0.lives}</span>` : '') +
       (zero && x.ok === true ? '<span class="tag red">0 产出</span>' : '');
@@ -1112,11 +1127,21 @@ async function addConfig(btn){
   try{
     const r = await api('/api/config/add', {url, name});
     if(r.error){ box.innerHTML = '<span class="bad">失败：' + esc(r.error) + '</span>'; return; }
-    box.innerHTML = '<span class="ok">✓ 已加入源库</span>' +
-      '，后台正在解析（几分钟后看「采集站点」的数字）。' +
-      '<br>解析完点「立即重新聚合」让它们上线。';
+    const lv = (r.as_lives || []).length;
+    const lt = (r.added || []).filter(x => x.kind === 'libretv').length;
+    if(lv){
+      box.innerHTML = '<span class="ok">✓ 已作为直播源加入</span>' +
+        '（识别为 m3u / txt 列表，不进配置接口，会出现在「直播源」里）。';
+    }else if(lt){
+      box.innerHTML = '<span class="ok">✓ 已加入（LibreTV 专用源）</span>' +
+        '，会并进 <code>/libretv</code> 输出的 sources 里，不参与 TVBox 站点解析。';
+    }else{
+      box.innerHTML = '<span class="ok">✓ 已加入源库</span>' +
+        '，后台正在解析（几分钟后看「采集站点」的数字）。' +
+        '<br>解析完点「立即重新聚合」让它们上线。';
+    }
     document.getElementById('cfgUrl').value = '';
-    toast('配置源已加入');
+    toast(lv ? '已作为直播源加入' : (lt ? '已加入 LibreTV 专用源' : '配置源已加入'));
   }catch(e){ box.innerHTML = '<span class="bad">出错：' + e + '</span>'; }
   finally{ done(); loadAll(); }
 }
@@ -1166,6 +1191,10 @@ async function addBatch(btn){
       return;
     }
     let msg = `<span class="ok">✓ 已加入 ${r.added.length} 个</span>，后台开始解析（几分钟）。`;
+    const lvN = (r.as_lives || []).length;
+    const ltN = (r.added || []).filter(x => x.kind === 'libretv').length;
+    if(lvN) msg += `<br><span class="warn">其中 ${lvN} 个识别为直播列表，已加到「直播源」</span>`;
+    if(ltN) msg += `<br><span class="warn">其中 ${ltN} 个是 LibreTV 专用源，只并进 /libretv</span>`;
     if(r.truncated) msg += `<br><span class="warn">超出上限 ${r.limit} 个，忽略了后面 ${r.truncated} 个。</span>`;
     if(r.skipped && r.skipped.length){
       msg += `<br>跳过 ${r.skipped.length} 个：` +
@@ -1497,6 +1526,46 @@ async function saveAlist(btn){
   finally{ done(); }
 }
 
+function drawRevive(o){
+  const box = document.getElementById('reviveCard');
+  const tb = document.getElementById('reviveTable');
+  if(!box || !tb) return;
+  const dead = (o.configs || []).filter(c => c.tier === 'dead');
+  if(!dead.length){ box.style.display = 'none'; return; }
+  box.style.display = '';
+  tb.innerHTML = '<tr><th>接口</th><th>失败</th><th>最后错误</th><th>上次尝试</th><th>操作</th></tr>' +
+    dead.map(function(x){
+      const t = x.last ? new Date(x.last * 1000).toLocaleString('zh-CN', {hour12:false}) : '从未';
+      const u = esc(x.url);
+      return `<tr><td class="name"><span>${esc(x.name || '')}</span>` +
+        `<div class="mut" style="font-size:11px"><code>${esc(shortUrl(x.url))}</code></div></td>` +
+        `<td class="num"><b class="bad">${x.fail || 0}</b></td>` +
+        `<td class="mut" style="font-size:11px">${esc((x.error || '').slice(0, 60))}</td>` +
+        `<td class="mut" style="font-size:11px">${esc(t)}</td>` +
+        `<td><button class="mini" onclick="reviveOne(this,'${u}')">立即重试</button>` +
+        `<button class="mini" onclick="purgeOne(this,'${u}')">彻底删除</button></td></tr>`;
+    }).join('');
+}
+
+async function reviveOne(btn, url){
+  btn.disabled = true;
+  try{
+    const r = await api('/api/config/revive', {url: url});
+    toast(r.error ? r.error : '已放回主列表，下轮聚合会重新拉取', !!r.error);
+    loadAll();
+  }finally{ btn.disabled = false; }
+}
+
+async function purgeOne(btn, url){
+  if(!confirm('彻底删除这条接口？\n\n它带进来的站点已经留在源库里，不受影响。')) return;
+  btn.disabled = true;
+  try{
+    const r = await api('/api/config/purge', {url: url});
+    toast(r.error ? r.error : '已删除', !!r.error);
+    loadAll();
+  }finally{ btn.disabled = false; }
+}
+
 async function loadGate(){
   const box = document.getElementById('gateBox');
   if(!box) return;
@@ -1537,7 +1606,7 @@ async function saveSettings(){
     const el2 = document.getElementById('s_' + k);
     if(el2) body[k] = (el2.value || '').trim();
   }
-  for(const k of ['active_max','merge_room','probe_budget','max_seeds','max_categories','embed_lives','stamp_name','douban_first','stamp_suffix','ext_default','ext_all','ltv_cms','bench_latency','bench_every','config_days','config_max_fail','auto_floor','max_configs','auto_promote','zero_bench','max_per_asset','live_max_test','live_active_n','live_drop_seg_bad','live_tomb_days','live_tomb_max_fail','bench_days','live_auto_promote','live_big_days','live_small_days','live_bench_days','speed_hours','interval_hours','live_lines_per','custom_on','custom_cms','custom_jar','custom_py','custom_js','custom_pan']){
+  for(const k of ['active_max','merge_room','probe_budget','max_seeds','max_categories','embed_lives','stamp_name','douban_first','stamp_suffix','ext_default','ext_all','ltv_cms','bench_latency','bench_every','config_days','config_max_fail','auto_floor','max_configs','auto_promote','zero_bench','max_per_asset','live_max_test','live_active_n','live_drop_seg_bad','live_tomb_days','live_tomb_max_fail','bench_days','live_auto_promote','live_big_days','live_small_days','live_bench_days','speed_hours','interval_hours','live_lines_per','alist_site','custom_on','custom_cms','custom_jar','custom_py','custom_js','custom_pan']){
     const v = parseInt(document.getElementById('s_' + k).value, 10);
     if(!isNaN(v)) body[k] = v;
   }

@@ -1313,6 +1313,99 @@ def build_shell_profile(cfg_name, cms_sites, assets_doc, proxy_base=None,
             "flags": list(assets_doc.get("flags") or [])[:max_flags]}
 
 
+def probe_config_kind(url, timeout=10):
+    """先看一眼前 512KB，判断这是哪种配置
+
+    返回 tvbox / libretv / lives / unknown
+      tvbox   —— TVBox 配置（有 sites），或多仓（json 数组）
+      libretv —— LibreTV-SourceList（有 sources / liveSources）
+      lives   —— m3u / 一行一个「台名,url」的直播列表
+    """
+    try:
+        req = urllib.request.Request(url, headers={
+            "User-Agent": "Mozilla/5.0 (Linux; Android 12; TV) AppleWebKit/537.36 "
+                          "(KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            raw = r.read(512 * 1024)
+    except Exception:
+        return "unknown", ""
+    txt = raw.decode("utf-8", "ignore").strip()
+    if txt.startswith("#EXTM3U"):
+        return "lives", "m3u"
+    if txt[:1] in ("{", "["):
+        try:
+            doc = json.loads(txt)
+        except Exception:
+            return "unknown", ""
+        if isinstance(doc, dict):
+            if "sites" in doc:
+                return "tvbox", ""
+            if "sources" in doc or "liveSources" in doc:
+                return "libretv", ""
+        if isinstance(doc, list):
+            return "tvbox", ""          # 多仓
+        return "unknown", ""
+    if re.search(r"^[^,\n]{1,40},\s*https?://", txt, re.M):
+        return "lives", "txt"
+    return "unknown", ""
+
+
+def fetch_libretv_sources(data_dir, max_age_days=7, log=print):
+    """把 configs.json 里 kind=libretv 的源拉下来，合并成 LibreTV 的 sources
+
+    结果缓存 7 天，避免每轮聚合都去拉一遍别人的仓库。
+    """
+    cache_path = os.path.join(data_dir, "libretv_sources.json")
+    try:
+        with open(cache_path, encoding="utf-8") as f:
+            cache = json.load(f)
+    except Exception:
+        cache = {}
+    try:
+        with open(os.path.join(data_dir, "configs.json"), encoding="utf-8") as f:
+            reg = json.load(f)
+    except Exception:
+        reg = {}
+    urls = [e.get("url") for e in (reg.get("configs") or [])
+            if isinstance(e, dict) and e.get("kind") == "libretv" and e.get("url")]
+    if not urls:
+        return [], []
+    age = time.time() - float(cache.get("ts") or 0)
+    if cache.get("urls") == urls and age < max_age_days * 86400:
+        return cache.get("sources") or [], cache.get("live") or []
+
+    srcs, lives, seen = [], [], set()
+    for u in urls:
+        try:
+            ok, doc = True, json.loads(urllib.request.urlopen(
+                urllib.request.Request(u, headers={"User-Agent": "TVBoxAgg"}),
+                timeout=20).read())
+        except Exception as e:                          # noqa: BLE001
+            ok, doc = False, {}
+            log("  LibreTV 源拉取失败 %s：%s" % (u[-36:], type(e).__name__))
+        if not ok or not isinstance(doc, dict):
+            continue
+        for x in (doc.get("sources") or []):
+            v = x.get("url") if isinstance(x, dict) else None
+            if v and v not in seen:
+                seen.add(v)
+                srcs.append({"name": x.get("name") or v,
+                             "url": v,
+                             "detail": x.get("detail") or "",
+                             "isAdult": bool(x.get("isAdult"))})
+        for x in (doc.get("liveSources") or []):
+            v = x.get("url") if isinstance(x, dict) else (x if isinstance(x, str) else None)
+            if v and ("L:" + v) not in seen:
+                seen.add("L:" + v)
+                lives.append(x if isinstance(x, dict) else {"name": v, "url": v})
+        log("  LibreTV 源 %s：点播 %d 条、直播 %d 条"
+            % (u[-30:], len(doc.get("sources") or []), len(doc.get("liveSources") or [])))
+
+    ST.save_file(cache_path, {"ts": time.time(), "urls": urls,
+                              "sources": srcs, "live": lives})
+    return srcs, lives
+
+
 def build_libretv(cfg_name, sites, max_sources=100):
     """LibreTV-SourceList v2：只吃 type=1，不吃 spider/XML"""
     picked = [s for s in sites if s["type"] == 1][:max_sources]
@@ -1498,6 +1591,7 @@ SETTING_DEFAULTS = {
     "max_categories": 12,    # 每个站点最多铺几个分类 Tab（站点自带几十个，多了没用）
     "sort_mode": "kind",      # 输出顺序：kind=按资源类型(默认) / latency=按响应时间 / name=按名称
     # 自定义档：自己挑类型和数量，输出到独立地址
+    "alist_site": 0,          # 是否把网盘做成一个站点（0=不输出，只是配了网盘也不加）
     "custom_on": 0,
     "custom_path": "custom",
     "custom_name": "自用",
@@ -2044,7 +2138,19 @@ def sync_config_sources(data_dir, seeds_path=None, settings=None,
         log("  !! 整理线路时条目数变了（%d → %d），本轮不写回，保留原文件"
             % (_before, len(entries)))
         return []
-    active_urls = {e.get("url") for e in entries if e.get("tier") != "bench"}
+    active_urls = {e.get("url") for e in entries
+                   if e.get("tier") not in ("bench", "dead")}
+
+    # 复活池：每轮挑一个最久没试过的重试（复活了就回主列表）
+    revive = None
+    _dead = [e for e in entries if isinstance(e, dict)
+             and e.get("tier") == "dead" and e.get("url")]
+    if _dead:
+        _dead.sort(key=lambda e: float((state.get(e["url"]) or {}).get("last") or 0))
+        _c = _dead[0]
+        if now - float((state.get(_c["url"]) or {}).get("last") or 0) >= 6 * 3600:
+            revive = _c["url"]
+            log("  [CFG] 复活池重试：%s" % revive[:50])
     if int(settings.get("drop_bench_sites") or 0):
         for e in demoted:
             n = drop_sites_of(data_dir, e.get("url"))
@@ -2057,7 +2163,7 @@ def sync_config_sources(data_dir, seeds_path=None, settings=None,
             continue
         if only and url != only:
             continue
-        if not only and url not in active_urls:
+        if not only and url not in active_urls and url != revive:
             continue                      # 备选库不解析，省时间
         st = state.get(url) or {}
         due = force or only or (now - float(st.get("last") or 0)) >= days * 86400
@@ -2100,6 +2206,11 @@ def sync_config_sources(data_dir, seeds_path=None, settings=None,
                       added_cms=int(st.get("added_cms") or 0) + added_cms,
                       added_ext=int(st.get("added_ext") or 0) + added_ext,
                       error="")
+            if isinstance(ent, dict) and ent.get("tier") == "dead":
+                ent["tier"] = "active"
+                st["fail"] = 0
+                st.pop("removed", None)
+                log("  [CFG] 复活成功，已回到主列表：%s" % url[:44])
             log("  [CFG] %-44s %d ms ｜ CMS %d（新 %d）jar %d js %d py %d（新 %d）"
                 % ((name or url)[:44], latency, len(cands), added_cms,
                    kinds.get("jar", 0), kinds.get("js", 0), kinds.get("py", 0),
@@ -2123,10 +2234,13 @@ def sync_config_sources(data_dir, seeds_path=None, settings=None,
             log("  [CFG] %-44s 拉取失败（%d/%d）：%s"
                 % ((name or url)[:44], st["fail"], max_fail, st["error"]))
             if st["fail"] >= max_fail:
-                entries = [e2 for e2 in entries
-                           if (e2.get("url") if isinstance(e2, dict) else e2) != url]
+                # 不真删：移入复活池，以后还会定时重试（直接删了就没有复活的可能）
+                for e2 in entries:
+                    if isinstance(e2, dict) and e2.get("url") == url:
+                        e2["tier"] = "dead"
+                        e2["dead_at"] = time.strftime("%Y-%m-%d %H:%M")
                 _n = orphan_of_config(data_dir, url, name or "")
-                log("  [CFG] 连续 %d 次拉不到，已从源库删除：%s（离源保留 %d 站点）"
+                log("  [CFG] 连续 %d 次拉不到，移入复活池：%s（离源保留 %d 站点）"
                     % (st["fail"], url, _n))
                 st["removed"] = True
         state[url] = st
@@ -2443,6 +2557,25 @@ def run_pipeline(seeds_path=None, out_dir=None, workers=3, timeout=20,
     max_cat = int(os.environ.get("MAX_CATEGORIES") or stg.get("max_categories") or 12)
     ltv = build_libretv(cfg_name, included,
                         max_sources=int(stg.get("ltv_cms") or 100))          # LibreTV 只吃 CMS，直连上游
+
+    # 合并「LibreTV 专用源」：用户在配置接口里加的 libretv-sources.json
+    try:
+        _lsrc, _llive = fetch_libretv_sources(data_dir, log=log)
+        if _lsrc:
+            _have = {x.get("url") for x in ltv.get("sources") or []}
+            _add = 0
+            for x in _lsrc:
+                if x.get("url") and x["url"] not in _have:
+                    ltv["sources"].append(x)
+                    _have.add(x["url"])
+                    _add += 1
+            log("  LibreTV 专用源：并入 %d 条点播（已跳过重复 %d）"
+                % (_add, len(_lsrc) - _add))
+        if _llive:
+            ltv["liveSources"] = (_llive + list(ltv.get("liveSources") or []))[:200]
+            log("  LibreTV 专用源：并入 %d 条直播" % len(_llive))
+    except Exception as e:                              # noqa: BLE001
+        log("  合并 LibreTV 专用源失败：%s" % e)
     # 默认档给影视仓：实测它支持 type0/1 + jar + py，不支持 js
     tvbox = build_shell_profile(cfg_name, included, {}, proxy_base,
                                 kinds=("jar", "py"), label="默认",
@@ -2557,6 +2690,11 @@ def run_pipeline(seeds_path=None, out_dir=None, workers=3, timeout=20,
             _doc["spider"] = _jar
             if insert_douban(_doc, _suffix or "豆瓣"):
                 log("  首个站点：内置豆瓣（spider=%s）" % _jar[-34:])
+    # 网盘站点要不要输出：独立开关，只有「首站选网盘」时才强制输出
+    _want_pan = int(stg.get("alist_site") or 0) or (_home == "alist")
+    if _asite and not _want_pan:
+        _asite = None
+
     if _asite:
         # 首站是网盘时，名字跟着「时间后面的文字」走；没填就用「网盘」
         if _home == "alist":

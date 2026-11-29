@@ -40,7 +40,7 @@ import sys
 import state as ST
 
 # 版本号：发版时只改这里（面板、HTTP 头、更新检查都读它）
-VERSION = "0.9.11"
+VERSION = "0.9.12"
 REGISTRY = "ghcr.io"
 IMAGE_REPO = "huueng/tvbox-agg"
 import threading
@@ -1557,6 +1557,45 @@ class Handler(BaseHTTPRequestHandler):
                         print("直播测速失败：%s" % e)
                 threading.Thread(target=_bg, daemon=True).start()
                 return self._send(200, {"ok": True, "started": True})
+            if path in ("/api/config/revive", "/api/config/purge"):
+                d = self._data_dir()
+                url = str(body.get("url") or "").strip()
+                if not url:
+                    return self._send(400, {"ok": False, "error": "缺 url"})
+                cp = os.path.join(d, "configs.json")
+                try:
+                    with open(cp, encoding="utf-8") as f:
+                        reg = json.load(f)
+                except Exception:
+                    reg = {"configs": []}
+                ents = reg.get("configs") or []
+                hit = None
+                for e in ents:
+                    if isinstance(e, dict) and e.get("url") == url:
+                        hit = e
+                        break
+                if hit is None:
+                    return self._send(404, {"ok": False,
+                                            "error": "这条接口不在了"})
+                if path.endswith("purge"):
+                    reg["configs"] = [e for e in ents if e is not hit]
+                    ST.save_file(cp, reg)
+                    st = A.load_cfg_state(d)
+                    st.pop(url, None)
+                    A.save_cfg_state(d, st)
+                    return self._send(200, {"ok": True, "purged": True})
+                # 复活：放回主列表，清掉失败计数，下一轮就会重新拉
+                hit["tier"] = "active"
+                hit.pop("dead_at", None)
+                ST.save_file(cp, reg)
+                st = A.load_cfg_state(d)
+                st0 = st.get(url) or {}
+                st0["fail"] = 0
+                st0.pop("removed", None)
+                st0["last"] = 0
+                st[url] = st0
+                A.save_cfg_state(d, st)
+                return self._send(200, {"ok": True, "revived": True})
             if path == "/api/jargate/allow":
                 import jargate as _JG
                 r = _JG.set_allow(self._data_dir(), str(body.get("url") or ""),
@@ -1705,6 +1744,7 @@ class Handler(BaseHTTPRequestHandler):
                 continue
             s0 = st.get(url) or {}
             out.append({"url": url,
+                        "kind": (ent.get("kind") if isinstance(ent, dict) else "") or "tvbox",
                         "tier": (ent.get("tier") if isinstance(ent, dict) else "active") or "active",
                         "name": (ent.get("name") if isinstance(ent, dict) else "") or url,
                         "last": s0.get("last") or 0,
@@ -2148,7 +2188,8 @@ class Handler(BaseHTTPRequestHandler):
             reg = {"configs": []}
         have = {(x.get("url") if isinstance(x, dict) else x) for x in reg["configs"]}
 
-        added, skipped = [], []
+        # 先并行探一下每个地址是什么类型（TVBox 配置 / LibreTV 源 / m3u 直播列表）
+        _cand = []
         for u in items:
             if not u.lower().startswith(("http://", "https://")):
                 skipped.append({"url": u, "why": "不是 http/https 地址"})
@@ -2160,12 +2201,53 @@ class Handler(BaseHTTPRequestHandler):
                 skipped.append({"url": u, "why": "已在源库里"})
                 continue
             have.add(u)
-            # 多个一起加时名称自动带上序号，只有一个就用用户填的名字
-            nm = name if (name and len(items) == 1) else ""
-            reg["configs"].append({"name": nm, "url": u, "note": ""})
-            added.append({"url": u, "name": nm})
+            _cand.append(u)
 
-        if not added:
+        _kinds = {}
+        if _cand:
+            def _probe(u):
+                try:
+                    return u, A.probe_config_kind(u, timeout=8)[0]
+                except Exception:
+                    return u, "unknown"
+            with cf.ThreadPoolExecutor(max_workers=6) as ex:
+                _kinds = dict(ex.map(_probe, _cand))
+
+        added, skipped, as_lives = [], [], []
+        for u in _cand:
+            kind = _kinds.get(u, "tvbox")
+            nm = name if (name and len(items) == 1) else ""
+            if kind == "lives":
+                # m3u / txt 直播列表：直接加进直播源池，不进配置接口列表
+                as_lives.append(u)
+                continue
+            # 多个一起加时名称自动带上序号，只有一个就用用户填的名字
+            reg["configs"].append({"name": nm, "url": u, "note": "",
+                                   "kind": ("libretv" if kind == "libretv" else "tvbox")})
+            added.append({"url": u, "name": nm,
+                          "kind": ("libretv" if kind == "libretv" else "tvbox")})
+
+        # 直播列表落进 lives.json（标上「转化」，面板里能看出来源）
+        if as_lives:
+            lp = os.path.join(d, "lives.json")
+            try:
+                with open(lp, encoding="utf-8") as f:
+                    ldoc = json.load(f)
+            except Exception:
+                ldoc = {"items": []}
+            items0 = ldoc.get("items") or []
+            have_l = {(x.get("url") or "").strip() for x in items0}
+            for u in as_lives:
+                if u in have_l:
+                    continue
+                items0.append({"name": u.rstrip("/").split("/")[-1][:20] or "m3u",
+                               "url": u, "from": "转化:m3u",
+                               "added": time.strftime("%Y-%m-%d %H:%M")})
+                have_l.add(u)
+            ldoc["items"] = items0
+            ST.save_file(lp, ldoc)
+
+        if not added and not as_lives:
             return {"ok": False, "error": "没有可添加的地址", "skipped": skipped,
                     "truncated": truncated, "limit": self.ADD_LIMIT}
 
@@ -2193,7 +2275,9 @@ class Handler(BaseHTTPRequestHandler):
 
         return {"ok": True, "added": added, "skipped": skipped,
                 "truncated": truncated, "limit": self.ADD_LIMIT,
-                "total": total, "syncing": True}
+                "total": total, "syncing": True,
+                "as_lives": as_lives,
+                "kinds": {u: _kinds.get(u, "tvbox") for u in _cand}}
 
     def _config_sync(self, body):
         url = str(body.get("url") or "").strip() or None
