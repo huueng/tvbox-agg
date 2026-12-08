@@ -643,6 +643,44 @@ def merge(rows):
     return kept
 
 
+# 站点标签：按体检时抓到的分类名判断，用来在面板里归类、也用来按标签屏蔽
+TAG_RULES = (
+    ("动漫", ("动漫", "动画", "番剧", "国漫", "日漫", "卡通")),
+    ("音乐", ("音乐", "MV", "歌曲", "演唱", "歌单", "DJ")),
+    ("儿童", ("儿童", "少儿", "亲子", "早教", "幼儿", "宝宝")),
+    ("体育", ("体育", "足球", "篮球", "NBA", "赛事", "网球", "乒乓")),
+    ("4K", ("4K", "4k", "超清", "蓝光", "HDR", "原盘")),
+    ("纪录片", ("纪录", "记录")),
+    ("综艺", ("综艺", "真人秀", "访谈")),
+    ("电影", ("电影", "片库", "院线")),
+    ("剧集", ("电视剧", "连续剧", "剧集", "短剧")),
+)
+
+
+def site_tags(row):
+    """一个站点适合打哪些标签（可多个）
+
+    依据是它自己声明的分类名 —— 比猜站名准确得多，也不用额外请求。
+    """
+    names = []
+    for c in (row.get("classes") or []):
+        if isinstance(c, dict):
+            names.append(str(c.get("type_name") or ""))
+        else:
+            names.append(str(c or ""))
+    names.append(str(row.get("name") or ""))
+    blob = " ".join(names)
+    out = []
+    for tag, kws in TAG_RULES:
+        if tag == "4K":
+            if re.search(r"(?i)(4k|hdr|蓝光|超清|原盘)", blob):
+                out.append(tag)
+            continue
+        if any(k in blob for k in kws):
+            out.append(tag)
+    return out
+
+
 def _cat_names(row, limit=12):
     """把探测到的分类名整理成 TVBox 的 categories 字段
 
@@ -1089,6 +1127,8 @@ def apply_rules(rules):
 
 # 本轮被排除的站点（面板「需要留意」展开用），每轮开头清空
 WARN_SINK = {"items": []}
+# 本轮各站点的标签（面板展示用）
+TAG_SINK = {}
 
 REASON_INVALID = "配置无效"
 REASON_LOCAL = "依赖本机地址"
@@ -1157,7 +1197,7 @@ def build_shell_profile(cfg_name, cms_sites, assets_doc, proxy_base=None,
                         max_per_asset=10, max_parses=20, max_flags=100,
                         asset_ok=None, block=None, label="全量", log=print,
                         include_pan=False, max_categories=12, blocked_jars=None,
-                        sort_mode="latency", speed=None):
+                        sort_mode="latency", speed=None, block_tags=""):
     """给「壳子类客户端」的 profile：CMS + 指定类型的扩展站点（jar / js / py）
 
     * CMS 部分照旧：只带本轮在线的，走 /cms 代理，保留 searchable
@@ -1187,8 +1227,14 @@ def build_shell_profile(cfg_name, cms_sites, assets_doc, proxy_base=None,
     dropped = {}
     kept = []
     _warn_items = []
+    _block_tags = {x.strip() for x in str(block_tags or "").split(",") if x.strip()}
+
     for s0 in raw:
         why = site_reason(s0)
+        if not why and _block_tags:
+            _hit = _block_tags & set(site_tags(s0))
+            if _hit:
+                why = "标签屏蔽（%s）" % "/".join(sorted(_hit))
         if why:
             dropped[why] = dropped.get(why, 0) + 1
             _warn_items.append({"name": str(s0.get("name") or "")[:40],
@@ -1197,6 +1243,12 @@ def build_shell_profile(cfg_name, cms_sites, assets_doc, proxy_base=None,
                                 "why": why})
             continue
         kept.append(s0)
+        try:                       # 给每个留下的站点打个标签，面板里能按标签归类
+            _tg = site_tags(s0)
+            if _tg:
+                TAG_SINK[str(s0.get("key") or s0.get("api") or "")] = _tg
+        except Exception:
+            pass
     if _warn_items:
         try:                     # 面板「需要留意」要能展开看具体是哪些站
             WARN_SINK["items"].extend(_warn_items)
@@ -1645,7 +1697,8 @@ SETTING_DEFAULTS = {
     "max_categories": 12,    # 每个站点最多铺几个分类 Tab（站点自带几十个，多了没用）
     "sort_mode": "kind",      # 输出顺序：kind=按资源类型(默认) / latency=按响应时间 / name=按名称
     # 自定义档：自己挑类型和数量，输出到独立地址
-    "alist_site": 0,          # 是否把网盘做成一个站点（0=不输出，只是配了网盘也不加）
+    "alist_site": 0,
+    "block_tags": "",         # 按标签屏蔽，逗号分隔：音乐,儿童          # 是否把网盘做成一个站点（0=不输出，只是配了网盘也不加）
     "custom_on": 0,
     "custom_path": "custom",
     "custom_name": "自用",
@@ -2412,6 +2465,7 @@ def run_pipeline(seeds_path=None, out_dir=None, workers=3, timeout=20,
     state_path = state_path or os.path.join(HERE, "state.json")
     t0 = time.time()
     WARN_SINK["items"] = []
+    TAG_SINK.clear()
     # LibreTV 专用源里的 CMS 和 TVBox 的 type=1 完全通用，先并进源库再走正常流程
     try:
         _n_ltv = merge_libretv_seeds(
@@ -2683,6 +2737,7 @@ def run_pipeline(seeds_path=None, out_dir=None, workers=3, timeout=20,
             except Exception:
                 _spd = {}
             kw_default = {k: v for k, v in common.items() if k != "proxy_base"}
+            kw_default["block_tags"] = str(stg.get("block_tags") or "")
             kw_default["sort_mode"] = str(stg.get("sort_mode") or "kind")
             kw_default["speed"] = _spd
             kw_default["max_sites"] = int(stg.get("ext_default") or 120)
@@ -2790,6 +2845,14 @@ def run_pipeline(seeds_path=None, out_dir=None, workers=3, timeout=20,
                          "param": None, "searchable": 1, "latency": 0,
                          "classes": []}
                         for s0 in tvbox.get("sites") or []]
+
+    # 记下每个站点的标签（面板分类/屏蔽用）
+    try:
+        _td = os.path.dirname(os.path.abspath(seeds_path))
+        ST.save_file(os.path.join(_td, "site_tags.json"),
+                     {"ts": time.strftime("%Y-%m-%d %H:%M"), "tags": TAG_SINK})
+    except Exception:
+        pass
 
     # 记下这一轮排除了哪些站点（面板「需要留意」可以展开看）
     try:

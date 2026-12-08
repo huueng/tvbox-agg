@@ -417,6 +417,7 @@ td.ops .mini{margin-right:2px}
       <option value="none">都不用，按资源类型排</option>
     </select></div>
     <div class="si"><span>首站名后面加聚合时间(1开/0关)</span><input id="s_stamp_name" type="number" min="0" max="1"></div>
+    <div class="si"><span>按标签屏蔽（逗号分隔，如 音乐,儿童）</span><input id="s_block_tags" type="text" style="width:200px" placeholder="音乐,儿童"></div>
     <div class="si"><span>首站的名字</span><input id="s_stamp_suffix" type="text" style="width:130px" placeholder="豆瓣 / 网盘"></div>
     <div class="si"><span>Alist 地址</span><input id="s_alist_url" type="text" style="width:260px" placeholder="http://192.168.1.4:5255"></div>
     <div class="si"><span>令牌</span><input id="s_alist_token" type="password" style="width:260px" placeholder="Alist 后台 → 设置 → 其他 → 令牌"></div>
@@ -697,7 +698,7 @@ function renderInner(o){
   const cDedup = c => c.deduped ?? Math.max(0, cProbed(c) - cMerged(c));
 
   const st = o.settings || {};
-  for(const k of ['active_max','merge_room','probe_budget','max_seeds','max_categories','embed_lives','stamp_name','douban_first','stamp_suffix','ext_default','ext_all','ltv_cms','bench_latency','bench_every','config_days','config_max_fail','auto_floor','max_configs','auto_promote','zero_bench','max_per_asset','live_max_test','live_active_n','live_drop_seg_bad','live_tomb_days','live_tomb_max_fail','bench_days','live_auto_promote','live_big_days','live_small_days','live_bench_days','speed_hours','interval_hours','live_lines_per','interval_mode','daily_at','update_mirror','home_site','alist_site','custom_path','custom_name','custom_home','custom_on','custom_cms','custom_jar','custom_py','custom_js','custom_pan'])
+  for(const k of ['active_max','merge_room','probe_budget','max_seeds','max_categories','embed_lives','stamp_name','douban_first','stamp_suffix','ext_default','ext_all','ltv_cms','bench_latency','bench_every','config_days','config_max_fail','auto_floor','max_configs','auto_promote','zero_bench','max_per_asset','live_max_test','live_active_n','live_drop_seg_bad','live_tomb_days','live_tomb_max_fail','bench_days','live_auto_promote','live_big_days','live_small_days','live_bench_days','speed_hours','interval_hours','live_lines_per','interval_mode','daily_at','update_mirror','home_site','alist_site','block_tags','custom_path','custom_name','custom_home','custom_on','custom_cms','custom_jar','custom_py','custom_js','custom_pan'])
     if(document.getElementById('s_' + k)) document.getElementById('s_' + k).value = st[k] ?? '';
   document.getElementById('daysHint').textContent = st.config_days || 5;
 
@@ -816,8 +817,9 @@ function renderInner(o){
     const bench = x.tier === 'bench';
     const zero = !s0.cms && !s0.jar && !s0.js && !s0.py && !s0.lives;
     const hasLive = (s0.lives || 0) > 0;
-    const kindTag = (x.kind === 'libretv'
-        ? '<span class="tag">LibreTV</span>' : '') +
+    const _tags = (o.site_tags || {})[x.key || x.api] || [];
+    const kindTag = _tags.map(function(t){ return `<span class="tag">${esc(t)}</span>`; }).join('') +
+      (x.kind === 'libretv' ? '<span class="tag">LibreTV</span>' : '') +
       (((s0.cms || 0) + (s0.jar || 0) + (s0.js || 0) + (s0.py || 0)) > 0
         ? '<span class="tag blue">点播</span>' : '') +
       (hasLive ? `<span class="tag">直播${s0.lives}</span>` : '') +

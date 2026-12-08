@@ -40,7 +40,7 @@ import sys
 import state as ST
 
 # 版本号：发版时只改这里（面板、HTTP 头、更新检查都读它）
-VERSION = "0.9.14"
+VERSION = "0.9.15"
 REGISTRY = "ghcr.io"
 IMAGE_REPO = "huueng/tvbox-agg"
 import threading
@@ -1715,6 +1715,7 @@ class Handler(BaseHTTPRequestHandler):
             "reasons": self._reasons(),
             "gate": JG.summary(self._data_dir()),
             "warn_items": self._warn_items(),
+            "site_tags": (ST.load(self._data_dir(), "site_tags.json", {}) or {}).get("tags") or {},
             "rules": {"rules": A.RULES},
             "mirrors": _mirror_list(),
             "overrides": A.load_overrides(os.path.join(self._data_dir(),
