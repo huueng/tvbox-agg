@@ -270,10 +270,13 @@ def blocked_list(data_dir):
     jars = ST.load(data_dir, "jars.json", {}) or {}
     from collections import Counter
     cnt = Counter()
+    froms = {}          # jar url -> 它来自哪个配置接口（兼容多来源时取第一个）
     for s0 in (jars.get("sites") or []):
         u = s0.get("jar") or ""
         if u:
             cnt[u] += 1
+            if u not in froms:
+                froms[u] = str(s0.get("from") or s0.get("src_name") or "")
     out = []
     for u, v in cur.items():
         if v.get("verdict") != "blocked":
@@ -283,7 +286,8 @@ def blocked_list(data_dir):
                                   "体积超过")):
             continue                      # 这类不算风险，不列出来
         out.append({"url": u, "name": u.split("/")[-1][:40], "why": why,
-                    "sites": cnt.get(u, 0), "allow": bool(v.get("allow"))})
+                    "sites": cnt.get(u, 0), "allow": bool(v.get("allow")),
+                    "from": froms.get(u, "")})
     out.sort(key=lambda x: -x["sites"])
     return out
 

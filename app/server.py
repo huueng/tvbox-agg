@@ -40,7 +40,7 @@ import sys
 import state as ST
 
 # 版本号：发版时只改这里（面板、HTTP 头、更新检查都读它）
-VERSION = "0.9.13"
+VERSION = "0.9.14"
 REGISTRY = "ghcr.io"
 IMAGE_REPO = "huueng/tvbox-agg"
 import threading
@@ -1214,7 +1214,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(302, "", "text/html; charset=utf-8",
                                   {"Location": (self._prefix or "") + "/status",
                                    "Set-Cookie": "agg_auth=%s; Path=/; HttpOnly; "
-                                                 "SameSite=Lax; Max-Age=604800"
+                                                 "SameSite=Lax; Max-Age=86400"
                                                  % auth_cookie_value()})
             return self._send(200, auth_login_html("密码不对", self._prefix),
                               "text/html; charset=utf-8")
@@ -1679,6 +1679,7 @@ class Handler(BaseHTTPRequestHandler):
         return {
             "last_run": CACHE.get("last_run"),
             "running": CACHE["running"],
+            "need_password": not auth_ready(),
             "all_running": bool(CACHE.get("all_running")),
             "all_step": CACHE.get("all_step") or "",
             "error": CACHE.get("last_error"),
@@ -1713,6 +1714,7 @@ class Handler(BaseHTTPRequestHandler):
             "ext_sites": self._ext_sites(),
             "reasons": self._reasons(),
             "gate": JG.summary(self._data_dir()),
+            "warn_items": self._warn_items(),
             "rules": {"rules": A.RULES},
             "mirrors": _mirror_list(),
             "overrides": A.load_overrides(os.path.join(self._data_dir(),
@@ -1728,6 +1730,26 @@ class Handler(BaseHTTPRequestHandler):
                 return json.load(f)
         except Exception:
             return None
+
+    def _warn_items(self):
+        """本轮被排除的站点明细，带「是否被使用」"""
+        d = self._data_dir()
+        doc = ST.load(d, "warns.json", {}) or {}
+        items = doc.get("items") or []
+        try:
+            used = self._usage_map()
+        except Exception:
+            used = {}
+        out = []
+        for x in items[:400]:
+            u = set()
+            if x.get("key"):
+                u |= used.get(("key", x["key"]), set())
+            if x.get("api"):
+                u |= used.get(("api", x["api"]), set())
+            out.append({"name": x.get("name") or "", "api": x.get("api") or "",
+                        "why": x.get("why") or "", "used": sorted(u)})
+        return out
 
     def _configs_list(self):
         d = self._data_dir()

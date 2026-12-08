@@ -1026,9 +1026,10 @@ RULES_DEFAULT = {
                     "wobg", "wogg", "appget", "fourkhdr"],
     "pan_names": ["网盘", "盘搜", "搜盘", "云盘", "夸克", "阿里", "天翼", "迅雷",
                   "115", "小雅", "AList", "网分享", "网飞", "4k搜", "盘4k"],
-    "notice_names": ["推广", "公众号", "加群", "QQ群", "微信群", "防失联", "发布页",
-                     "免费接口", "备用地址", "请关注", "扫码", "赞助", "打赏",
-                     "下载APP", "软件下载", "收费接口"],
+    "notice_names": ["推广", "公众号", "加群", "QQ群", "QQ频道", "微信群", "防失联",
+                     "发布页", "免费接口", "备用地址", "请关注", "扫码", "赞助",
+                     "打赏", "下载APP", "软件下载", "收费接口", "应用商店", "应用市场",
+                     "软件商店", "软件仓库", "资源库说明"],
     "notice_keep": [],
     "credential_fields": ["token", "cookie", "authorization", "api_key", "apikey",
                           "password", "passwd", "账号", "密码"],
@@ -1045,12 +1046,20 @@ def load_rules(data_dir=None):
     """读 data/rules.json（可只写想改的字段），和默认值合并"""
     path = os.path.join(data_dir, "rules.json") if data_dir else \
         os.path.join(HERE, "rules.json")
-    doc = dict(RULES_DEFAULT)
+    doc = {k: (list(v) if isinstance(v, list) else v)
+           for k, v in RULES_DEFAULT.items()}
     try:
         with open(path, encoding="utf-8") as f:
             got = json.load(f)
         for k, v in got.items():
-            if k in doc and isinstance(v, list):
+            if k not in doc or not isinstance(v, list):
+                continue
+            if k in ("notice_names", "pan_names", "pan_spiders", "local_hosts"):
+                # 这几张词表要「并集」：老用户的 rules.json 是旧版全量列表，
+                # 直接替换会让新加的默认词永远不生效（踩过）。
+                merged = list(v) + [x for x in doc[k] if x not in v]
+                doc[k] = merged
+            else:
                 doc[k] = v
     except Exception:
         pass
@@ -1077,6 +1086,9 @@ def apply_rules(rules):
 #
 # 参照 ElderTV 的 SiteFilter：只读配置，不联网、不跑 jar 代码。
 # 这三类站到电视上必然是坏体验，早拦掉比让用户点进去看弹窗强。
+
+# 本轮被排除的站点（面板「需要留意」展开用），每轮开头清空
+WARN_SINK = {"items": []}
 
 REASON_INVALID = "配置无效"
 REASON_LOCAL = "依赖本机地址"
@@ -1174,12 +1186,22 @@ def build_shell_profile(cfg_name, cms_sites, assets_doc, proxy_base=None,
     # 一期判定：本机地址 / 需要登录 / 公告推广 —— 和 ElderTV 的配置层过滤对齐
     dropped = {}
     kept = []
+    _warn_items = []
     for s0 in raw:
         why = site_reason(s0)
         if why:
             dropped[why] = dropped.get(why, 0) + 1
+            _warn_items.append({"name": str(s0.get("name") or "")[:40],
+                                "api": str(s0.get("api") or "")[:160],
+                                "key": str(s0.get("key") or ""),
+                                "why": why})
             continue
         kept.append(s0)
+    if _warn_items:
+        try:                     # 面板「需要留意」要能展开看具体是哪些站
+            WARN_SINK["items"].extend(_warn_items)
+        except Exception:
+            pass
     raw = kept
     if dropped:
         log("  跳过 %s" % "，".join("%s %d" % kv for kv in dropped.items()))
@@ -1636,7 +1658,7 @@ SETTING_DEFAULTS = {
     # 首站：douban=内置豆瓣 / alist=网盘 / none=都不用（三者互斥）
     "home_site": "douban",
     "douban_first": 1,        # 旧键，仅为读老配置保留
-    "stamp_suffix": "豆瓣",    # 时间后面的文字，用户可改
+    "stamp_suffix": "",    # 时间后面的文字，用户可改
     "stamp_name": 1,         # 首个站点名前加「聚合时间」，方便判断客户端是不是用的旧配置
     "live_tomb_days": 15,        # 屏蔽/删除的源多久复检一次（天）
     "live_tomb_max_fail": 5,     # 连续这么多次复检不通就真删除
@@ -2389,6 +2411,7 @@ def run_pipeline(seeds_path=None, out_dir=None, workers=3, timeout=20,
     out_dir = out_dir or os.path.join(HERE, "out")
     state_path = state_path or os.path.join(HERE, "state.json")
     t0 = time.time()
+    WARN_SINK["items"] = []
     # LibreTV 专用源里的 CMS 和 TVBox 的 type=1 完全通用，先并进源库再走正常流程
     try:
         _n_ltv = merge_libretv_seeds(
@@ -2767,6 +2790,15 @@ def run_pipeline(seeds_path=None, out_dir=None, workers=3, timeout=20,
                          "param": None, "searchable": 1, "latency": 0,
                          "classes": []}
                         for s0 in tvbox.get("sites") or []]
+
+    # 记下这一轮排除了哪些站点（面板「需要留意」可以展开看）
+    try:
+        _wd = os.path.dirname(os.path.abspath(seeds_path))
+        ST.save_file(os.path.join(_wd, "warns.json"),
+                     {"ts": time.strftime("%Y-%m-%d %H:%M"),
+                      "items": WARN_SINK["items"][:600]})
+    except Exception:
+        pass
 
     # 自定义档：用户自己挑类型和数量，输出到独立地址
     custom = None

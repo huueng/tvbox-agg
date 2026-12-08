@@ -154,6 +154,7 @@ td.ops .mini{margin-right:2px}
   </aside>
   <main>
     <div class="pagehead" id="head">加载中…</div>
+    <div id="pwBar" style="display:none;background:#3d1d1d;border:1px solid #f85149;color:#ffb3b3;padding:10px 12px;border-radius:8px;margin:10px 0;font-size:13px"></div>
     
     <section data-panel="overview">
 <div class="card">
@@ -186,6 +187,7 @@ td.ops .mini{margin-right:2px}
     <h2>需要留意 <span class="mut" id="warnCount"></span>
       <button class="mini" style="float:right" onclick="gateScan()">重扫插件</button></h2>
     <table id="warns" class="tight"></table>
+  <div id="warnDetail" style="margin-top:8px"></div>
     <div class="mut" style="margin-top:6px;font-size:11px">
       只读配置判定，被拦的站点不会进任何输出档。
     </div>
@@ -433,8 +435,9 @@ td.ops .mini{margin-right:2px}
   </div>
   <div style="margin-top:8px">
     <div class="mut" style="font-size:11px">要挂的目录，一行一个（每个子目录会变成一个分类 Tab）</div>
-    <textarea id="s_alist_roots" rows="3" style="width:100%;box-sizing:border-box;font-family:ui-monospace,monospace;font-size:12px"
+    <textarea id="s_alist_roots" rows="3" oninput="renderRoots()" style="width:100%;box-sizing:border-box;font-family:ui-monospace,monospace;font-size:12px"
       placeholder="/ssd128/mp4&#10;/music"></textarea>
+    <div id="rootsOrder" style="margin-top:6px"></div>
   </div>
   <div class="row" style="margin-top:8px;align-items:center">
     <button onclick="testAlist(this)">测试连接</button>
@@ -666,6 +669,15 @@ function renderInner(o){
     ' ｜ 小聚合 ' + esc(lvst.last_small || '从未') +
     ' ｜ 大聚合 ' + esc(lvst.last_big || '从未') + _allTxt;
 
+  // 没设密码 = 任何人都能打开这个面板（含公网）
+  const pwBar = document.getElementById('pwBar');
+  if(pwBar){
+    pwBar.style.display = o.need_password ? '' : 'none';
+    if(o.need_password) pwBar.innerHTML =
+      '⚠️ <b>当前没有密码</b>：任何能访问到这台机器的人都能打开管理页（包括公网）。' +
+      ' <button class="mini" onclick="setPassword()">立即设置密码</button>';
+  }
+
   const lg = o.lastgood;
   document.getElementById('lastgood').innerHTML = lg
     ? ('上一次成功：' + esc(lg.t) + '，' + (lg.sites || '-') + ' 个站点（出问题就点右上「退回上一次成功」）')
@@ -758,6 +770,7 @@ function renderInner(o){
   loadGate();
 
   drawRevive(o);
+  drawWarnDetail(o);
   loadGate();
   const cp = (o.settings && o.settings.custom_path) ? ('/' + o.settings.custom_path) : '/custom';
   const eps = [
@@ -1469,6 +1482,7 @@ async function loadAlist(){
     document.getElementById('s_alist_public').value = r.public_url || '';
     document.getElementById('s_alist_relay').value = String(r.relay || 0);
     document.getElementById('s_alist_roots').value = (r.roots || []).join('\n');
+    renderRoots();
     if(r.url && (r.roots||[]).length){
       document.getElementById('alistTip').innerHTML =
         '<span class="ok">已配置</span> ｜ ' + (r.roots||[]).length + ' 个目录';
@@ -1526,6 +1540,40 @@ async function saveAlist(btn){
   finally{ done(); }
 }
 
+let WARN_OPEN = {};      // 记住哪些原因被展开了
+function drawWarnDetail(o){
+  const box = document.getElementById('warnDetail');
+  if(!box) return;
+  const items = o.warn_items || [];
+  if(!items.length){ box.innerHTML = ''; return; }
+  // 按原因分组
+  const groups = {};
+  items.forEach(function(x){ (groups[x.why] = groups[x.why] || []).push(x); });
+  const keys = Object.keys(groups).sort(function(a, b){ return groups[b].length - groups[a].length; });
+  let h = '<div class="mut" style="font-size:11px;margin-bottom:6px">被排除的站点（点原因展开，看具体是哪些）：</div><table class="tight">';
+  keys.forEach(function(k){
+    const n = groups[k].length;
+    const open = !!WARN_OPEN[k];
+    h += `<tr style="cursor:pointer" onclick="toggleWarn('${esc(k)}')">` +
+         `<td><b class="warn">${open ? '▾' : '▸'} ${esc(k)}</b></td><td class="num">${n}</td></tr>`;
+    if(open){
+      h += '<tr><td colspan="2" style="padding:0"><table class="tight" style="margin:4px 0 8px 16px">' +
+           '<tr><th>站点</th><th>地址</th><th>被使用</th></tr>' +
+           groups[k].map(function(x){
+             const u = (x.used && x.used.length)
+               ? `<span class="tag blue">${esc(x.used.join('/'))}</span>`
+               : '<span class="mut">未使用</span>';
+             return `<tr><td>${esc(x.name)}</td>` +
+                    `<td class="mut" style="font-size:11px"><code>${esc(shortUrl(x.api))}</code></td>` +
+                    `<td>${u}</td></tr>`;
+           }).join('') + '</table></td></tr>';
+    }
+  });
+  h += '</table>';
+  box.innerHTML = h;
+}
+function toggleWarn(k){ WARN_OPEN[k] = !WARN_OPEN[k]; loadAll(); }
+
 function drawRevive(o){
   const box = document.getElementById('reviveCard');
   const tb = document.getElementById('reviveTable');
@@ -1576,14 +1624,18 @@ async function loadGate(){
     box.innerHTML =
       '<div class="mut" style="font-size:11px;margin:8px 0 2px">' +
       '这些插件被判为有风险，相关站点已从输出里移除。放行后下轮聚合生效（风险自负）。</div>' +
-      '<table class="tight"><tr><th>插件</th><th>原因</th><th class="num">站点</th><th>操作</th></tr>' +
+      '<table class="tight"><tr><th>插件</th><th>原因</th><th>来源接口</th><th class="num">站点</th><th>操作</th></tr>' +
       items.map(function(x){
         const t = esc(x.url || '');
         const btn = x.allow
           ? `<button class="mini" onclick="gateAllow(this,0,'${t}')">已放行·收回</button>`
           : `<button class="mini" onclick="gateAllow(this,1,'${t}')">放行</button>`;
+        const f0 = x.from ? shortUrl(x.from) : '';
+        const fromTd = f0
+          ? `<td class="mut" style="font-size:11px;cursor:copy" title="${esc(x.from)}" onclick="copyText(\`${esc(x.from)}\`)"><code>${esc(f0)}</code></td>`
+          : '<td class="mut" style="font-size:11px">（源库直接带的）</td>';
         return `<tr><td style="font-family:ui-monospace,monospace;font-size:11px">${esc(x.name)}</td>` +
-          `<td class="mut" style="font-size:11px">${esc(x.why)}</td>` +
+          `<td class="mut" style="font-size:11px">${esc(x.why)}</td>` + fromTd +
           `<td class="num">${x.sites || 0}</td><td>${btn}</td></tr>`;
       }).join('') + '</table>';
   }catch(e){ box.innerHTML = ''; }
@@ -1598,6 +1650,44 @@ async function gateAllow(btn, on, url){
     toast(r.error ? r.error : (on ? '已放行，下轮聚合生效' : '已恢复拦截'), !!r.error);
     loadGate();
   }finally{ btn.disabled = false; }
+}
+
+function renderRoots(){
+  const ta = document.getElementById('s_alist_roots');
+  const box = document.getElementById('rootsOrder');
+  if(!ta || !box) return;
+  const lines = ta.value.split('\n').map(function(s){ return s.trim(); }).filter(Boolean);
+  if(!lines.length){ box.innerHTML = ''; return; }
+  box.innerHTML =
+    '<div class="mut" style="font-size:11px;margin-bottom:4px">下面是客户端里的分类顺序，用 ↑ ↓ 调（调完点「保存」才生效）：</div>' +
+    lines.map(function(pp, i){
+      return `<div style="display:flex;gap:6px;align-items:center;margin:3px 0;font-size:12px">` +
+        `<span class="mut" style="width:18px">${i + 1}</span>` +
+        `<span style="flex:1;font-family:ui-monospace,monospace">${esc(pp)}</span>` +
+        `<button class="mini" onclick="moveRoot(${i},-1)" ${i === 0 ? 'disabled' : ''}>↑</button>` +
+        `<button class="mini" onclick="moveRoot(${i},1)" ${i === lines.length - 1 ? 'disabled' : ''}>↓</button>` +
+        `</div>`;
+    }).join('');
+}
+
+function moveRoot(i, d){
+  const ta = document.getElementById('s_alist_roots');
+  const lines = ta.value.split('\n').map(function(s){ return s.trim(); }).filter(Boolean);
+  const j = i + d;
+  if(j < 0 || j >= lines.length) return;
+  const t = lines[i]; lines[i] = lines[j]; lines[j] = t;
+  ta.value = lines.join('\n');
+  renderRoots();
+}
+
+async function setPassword(){
+  const pw = prompt('设置管理密码（至少 6 位）：');
+  if(!pw) return;
+  if(pw.length < 6) return toast('至少 6 位', true);
+  const r = await api('/api/password', {old: '', new: pw});
+  if(r.error) return toast(r.error, true);
+  toast('密码已设置，下次打开面板要登录（记住 1 天）');
+  loadAll();
 }
 
 async function saveSettings(){
