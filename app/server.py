@@ -40,7 +40,7 @@ import sys
 import state as ST
 
 # 版本号：发版时只改这里（面板、HTTP 头、更新检查都读它）
-VERSION = "0.9.24"
+VERSION = "0.9.25"
 REGISTRY = "ghcr.io"
 IMAGE_REPO = "huueng/tvbox-agg"
 import threading
@@ -1908,6 +1908,8 @@ class Handler(BaseHTTPRequestHandler):
             api = s0.get("api") or ""
             key = A.ext_key(s0)
             row = {"name": name, "kind": s0.get("kind") or "jar", "api": api,
+                   "key": key,
+                   "tags": A.site_tags(s0),
                    "jar": s0.get("jar") or "",
                    "reason": A.site_reason(s0),
                    "gate": (self._gate_map().get(s0.get("jar") or "") or {}),
