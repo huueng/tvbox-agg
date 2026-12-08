@@ -1694,7 +1694,7 @@ async function loadClasses(btn){
   if(!box) return;
   const t = tick(btn, '读取中');
   try{
-    const r = await api('/api/alist/test', {url: 1});
+    const r = await api('/api/alist/test', {use_saved: true});
     if(!r.ok){ box.innerHTML = `<span class="bad">${esc(r.error || '读取失败')}</span>`; return; }
     CLS_LIST = (r.classes || []).map(function(c){ return {id: c.id, name: c.name}; });
     drawClsOrder();

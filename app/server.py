@@ -1323,11 +1323,15 @@ class Handler(BaseHTTPRequestHandler):
                             return self._send(200, {
                                 "ok": False,
                                 "error": "连不上：%s" % type(e).__name__})
-                    cand = {"url": str(body.get("url") or "").strip(),
-                            "token": str(body.get("token") or "").strip(),
-                            "roots": [str(x).strip() for x in
-                                      str(body.get("roots") or "").splitlines()
-                                      if str(x).strip()]}
+                    if body.get("use_saved"):
+                        # 面板「分类排序」用：直接读已保存的配置，不用重填一遍
+                        cand = dict(AL.load_cfg(d) or {})
+                    else:
+                        cand = {"url": str(body.get("url") or "").strip(),
+                                "token": str(body.get("token") or "").strip(),
+                                "roots": [str(x).strip() for x in
+                                          str(body.get("roots") or "").splitlines()
+                                          if str(x).strip()]}
                     if not cand["url"]:
                         return self._send(400, {"ok": False, "error": "先填地址"})
                     try:
@@ -1336,6 +1340,12 @@ class Handler(BaseHTTPRequestHandler):
                         return self._send(200, {"ok": False,
                                                 "error": "连不上：%s" % e})
                     if not cls:
+                        okc, items0 = AL.ls(cand, (cand.get("roots") or ["/"])[0])
+                        if not okc:
+                            return self._send(200, {
+                                "ok": False,
+                                "error": "读目录失败：%s（令牌可能失效，去上面点「测试连接」重填）"
+                                         % str(items0)[:60]})
                         return self._send(200, {
                             "ok": False,
                             "error": "连上了，但这些目录里没有子目录或视频文件"})
