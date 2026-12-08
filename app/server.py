@@ -40,7 +40,7 @@ import sys
 import state as ST
 
 # 版本号：发版时只改这里（面板、HTTP 头、更新检查都读它）
-VERSION = "0.9.22"
+VERSION = "0.9.23"
 REGISTRY = "ghcr.io"
 IMAGE_REPO = "huueng/tvbox-agg"
 import threading
@@ -1812,10 +1812,27 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             pass
         self._orphan_n = n_orphan
+        # 标签只写在输出文件里（report 是体检结果，没有 tags），这里合并过来给面板用
+        tags_by_key, tags_by_api = {}, {}
+        try:
+            with open(os.path.join(self._data_dir(), "out", "tvbox.json"),
+                      encoding="utf-8") as f:
+                for x in (json.load(f).get("sites") or []):
+                    t = x.get("tags") or []
+                    if not t:
+                        continue
+                    if x.get("key"):
+                        tags_by_key[str(x["key"])] = t
+                    if x.get("api"):
+                        tags_by_api[str(x["api"])] = t
+        except Exception:
+            pass
         out = []
         for r0 in rows:
             r = dict(r0)
             r["used"] = sorted(usage.get(("key", r0.get("key")), set()))
+            r["tags"] = (tags_by_key.get(str(r0.get("key") or ""))
+                         or tags_by_api.get(str(r0.get("api") or "")) or [])
             if (r0.get("api") or "") in orphan:
                 r["orphan"] = 1
             out.append(r)

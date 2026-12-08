@@ -418,7 +418,6 @@ td.ops .mini{margin-right:2px}
       <option value="none">都不用，按资源类型排</option>
     </select></div>
     <div class="si"><span>首站名后面加聚合时间(1开/0关)</span><input id="s_stamp_name" type="number" min="0" max="1"></div>
-    <div class="si"><span>按标签屏蔽（逗号分隔，如 音乐,儿童）</span><input id="s_block_tags" type="text" style="width:200px" placeholder="音乐,儿童"></div>
     <div class="si"><span>首站的名字</span><input id="s_stamp_suffix" type="text" style="width:130px" placeholder="豆瓣 / 网盘"></div>
     <div class="si"><span>Alist 地址</span><input id="s_alist_url" type="text" style="width:260px" placeholder="http://192.168.1.4:5255"></div>
     <div class="si"><span>令牌</span><input id="s_alist_token" type="password" style="width:260px" placeholder="Alist 后台 → 设置 → 其他 → 令牌"></div>
@@ -1789,6 +1788,10 @@ async function setPassword(){
 
 async function saveSettings(){
   const body = {};
+  // block_tags 只在「点播 → 标签」里改，设置页没有输入框了，
+  // 保存设置时要原样带回，否则会被默认值清空
+  body['block_tags'] = String((window.__lastO && window.__lastO.settings &&
+                               window.__lastO.settings.block_tags) || '');
   for(const k of ['interval_mode','daily_at','sort_mode','stamp_suffix','update_mirror','base_url','home_site','custom_path','custom_name','custom_home']){
     const el2 = document.getElementById('s_' + k);
     if(el2) body[k] = (el2.value || '').trim();
