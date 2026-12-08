@@ -821,7 +821,7 @@ function renderInner(o){
     const bench = x.tier === 'bench';
     const zero = !s0.cms && !s0.jar && !s0.js && !s0.py && !s0.lives;
     const hasLive = (s0.lives || 0) > 0;
-    const _tags = x.tags || [];
+    const _tags = (o.tag_map || {})[x.key] || x.tags || [];
     const kindTag = _tags.map(function(t){ return `<span class="tag">${esc(t)}</span>`; }).join('') +
       (x.kind === 'libretv' ? '<span class="tag">LibreTV</span>' : '') +
       (((s0.cms || 0) + (s0.jar || 0) + (s0.js || 0) + (s0.py || 0)) > 0
@@ -1584,10 +1584,10 @@ let TAG_SEL = '';
 function drawTagFilter(o){
   const box = document.getElementById('tagFilter');
   if(!box) return;
-  // 按「输出里的站点」统计，和点下去能筛出来的数量一致
+  // 用 tag_map 统计（覆盖 CMS + 扩展），和表格里点下去能筛出来的数量一致
   const cnt = {};
-  (o.sources || []).forEach(function(x){
-    (x.tags || []).forEach(function(t){ cnt[t] = (cnt[t] || 0) + 1; });
+  Object.keys(o.tag_map || {}).forEach(function(k){
+    ((o.tag_map || {})[k] || []).forEach(function(t){ cnt[t] = (cnt[t] || 0) + 1; });
   });
   const keys = Object.keys(cnt).sort(function(a, b){ return cnt[b] - cnt[a]; });
   if(!keys.length){ box.innerHTML = '<span class="mut" style="font-size:11px">（本轮还没有标签数据，跑一轮聚合后出现）</span>'; return; }

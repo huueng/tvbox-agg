@@ -40,7 +40,7 @@ import sys
 import state as ST
 
 # 版本号：发版时只改这里（面板、HTTP 头、更新检查都读它）
-VERSION = "0.9.23"
+VERSION = "0.9.24"
 REGISTRY = "ghcr.io"
 IMAGE_REPO = "huueng/tvbox-agg"
 import threading
@@ -1734,6 +1734,7 @@ class Handler(BaseHTTPRequestHandler):
             "gate": JG.summary(self._data_dir()),
             "warn_items": self._warn_items(),
             "site_tags": (ST.load(self._data_dir(), "site_tags.json", {}) or {}).get("tags") or {},
+            "tag_map": self._tag_map(),
             "rules": {"rules": A.RULES},
             "mirrors": _mirror_list(),
             "overrides": A.load_overrides(os.path.join(self._data_dir(),
@@ -1749,6 +1750,22 @@ class Handler(BaseHTTPRequestHandler):
                 return json.load(f)
         except Exception:
             return None
+
+    def _tag_map(self):
+        """输出文件里的 key -> 标签，面板所有站点列表共用这一份"""
+        m = {}
+        try:
+            with open(os.path.join(self._data_dir(), "out", "tvbox.json"),
+                      encoding="utf-8") as f:
+                for x in (json.load(f).get("sites") or []):
+                    t = x.get("tags") or []
+                    if not t:
+                        continue
+                    if x.get("key"):
+                        m[str(x["key"])] = t
+        except Exception:
+            pass
+        return m
 
     def _warn_items(self):
         """本轮被排除的站点明细，带「是否被使用」"""
