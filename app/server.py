@@ -40,7 +40,7 @@ import sys
 import state as ST
 
 # 版本号：发版时只改这里（面板、HTTP 头、更新检查都读它）
-VERSION = "0.9.25"
+VERSION = "0.9.26"
 REGISTRY = "ghcr.io"
 IMAGE_REPO = "huueng/tvbox-agg"
 import threading
@@ -1108,7 +1108,9 @@ class Handler(BaseHTTPRequestHandler):
                 pass
             return self._send(200, {"rows": out})
         if path == "/status":
-            return self._send(200, self._status_html(), "text/html; charset=utf-8")
+            # 面板是单页应用，改版后必须让浏览器重新取，否则用户看到的还是旧 HTML
+            return self._send(200, self._status_html(), "text/html; charset=utf-8",
+                              {"Cache-Control": "no-store, must-revalidate"})
         if path == "/healthz":
             return self._send(200, {"ok": True, "running": CACHE["running"],
                                     "last_run": CACHE["last_run"]})
