@@ -40,7 +40,7 @@ import sys
 import state as ST
 
 # 版本号：发版时只改这里（面板、HTTP 头、更新检查都读它）
-VERSION = "0.9.18"
+VERSION = "0.9.20"
 REGISTRY = "ghcr.io"
 IMAGE_REPO = "huueng/tvbox-agg"
 import threading
@@ -1353,6 +1353,12 @@ class Handler(BaseHTTPRequestHandler):
                         {"id": c["type_id"], "name": c["type_name"]}
                         for c in cls]})
                 if body.get("url") is None:
+                    # 只调顺序（面板「分类排序」）：不动其它字段，直接把 order 存进去
+                    if body.get("order") is not None:
+                        cur = dict(AL.load_cfg(d) or {})
+                        cur["order"] = body.get("order") or []
+                        doc = AL.save_cfg(d, cur)
+                        return self._send(200, {"ok": True, "order": doc.get("order")})
                     return self._send(200, AL.load_cfg(d))
                 doc = AL.save_cfg(d, {
                     "url": body.get("url"),

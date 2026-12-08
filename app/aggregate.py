@@ -1219,6 +1219,7 @@ def build_shell_profile(cfg_name, cms_sites, assets_doc, proxy_base=None,
         "quickSearch": int(s.get("searchable", 1)), "filterable": 1,
         "changeable": 1, "playerType": 2,
         "categories": _cat_names(s, max_categories),
+        "tags": site_tags(s),
     } for s in cms_sites]
 
     raw = [s for s in (assets_doc.get("sites") or [])

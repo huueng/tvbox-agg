@@ -822,7 +822,7 @@ function renderInner(o){
     const bench = x.tier === 'bench';
     const zero = !s0.cms && !s0.jar && !s0.js && !s0.py && !s0.lives;
     const hasLive = (s0.lives || 0) > 0;
-    const _tags = (o.site_tags || {})[x.key || x.api] || [];
+    const _tags = x.tags || [];
     const kindTag = _tags.map(function(t){ return `<span class="tag">${esc(t)}</span>`; }).join('') +
       (x.kind === 'libretv' ? '<span class="tag">LibreTV</span>' : '') +
       (((s0.cms || 0) + (s0.jar || 0) + (s0.js || 0) + (s0.py || 0)) > 0
@@ -1585,10 +1585,10 @@ let TAG_SEL = '';
 function drawTagFilter(o){
   const box = document.getElementById('tagFilter');
   if(!box) return;
-  const tags = o.site_tags || {};
+  // 按「输出里的站点」统计，和点下去能筛出来的数量一致
   const cnt = {};
-  Object.keys(tags).forEach(function(k){
-    (tags[k] || []).forEach(function(t){ cnt[t] = (cnt[t] || 0) + 1; });
+  (o.sources || []).forEach(function(x){
+    (x.tags || []).forEach(function(t){ cnt[t] = (cnt[t] || 0) + 1; });
   });
   const keys = Object.keys(cnt).sort(function(a, b){ return cnt[b] - cnt[a]; });
   if(!keys.length){ box.innerHTML = '<span class="mut" style="font-size:11px">（本轮还没有标签数据，跑一轮聚合后出现）</span>'; return; }
@@ -1599,7 +1599,8 @@ function drawTagFilter(o){
         `onclick="pickTag('${esc(t)}')">${esc(t)} ${cnt[t]}</button>`;
     }).join('') +
     (TAG_SEL ? '<button class="mini" onclick="pickTag(\'\')">清除</button>' +
-               `<button class="mini" onclick="blockFiltered('sources')">屏蔽这 ${cnt[TAG_SEL] || 0} 个</button>` : '');
+               `<button class="mini" onclick="blockFiltered('sources')">屏蔽这 ${cnt[TAG_SEL] || 0} 个</button>` +
+               `<button class="mini" onclick="blockTag('${esc(TAG_SEL)}')">永久屏蔽「${esc(TAG_SEL)}」类</button>` : '');
 }
 
 function pickTag(t){
@@ -1608,6 +1609,19 @@ function pickTag(t){
   if(q) q.value = TAG_SEL;
   filterRows('sources', TAG_SEL);
   if(window.__lastO) drawTagFilter(window.__lastO);
+}
+
+async function blockTag(tag){
+  if(!tag) return;
+  const cur = String((window.__lastO && window.__lastO.settings && window.__lastO.settings.block_tags) || '');
+  const list = cur.split(',').map(function(x){ return x.trim(); }).filter(Boolean);
+  if(list.indexOf(tag) >= 0) return toast('这个标签已经在永久屏蔽里了');
+  if(!confirm(`永久屏蔽「${tag}」类？\n\n这不是「只挡当前这几个」，而是整个分类都不再输出，以后新增的同类站点也会被挡掉。`)) return;
+  list.push(tag);
+  const r = await api('/api/settings', {block_tags: list.join(',')});
+  if(r.error) return toast(r.error, true);
+  toast(`已把「${tag}」加进永久屏蔽，下一轮聚合生效`);
+  loadAll();
 }
 
 function drawRevive(o){
