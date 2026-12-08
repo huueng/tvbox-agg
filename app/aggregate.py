@@ -1451,9 +1451,13 @@ def fetch_libretv_sources(data_dir, max_age_days=7, log=print):
     srcs, lives, seen = [], [], set()
     for u in urls:
         try:
-            ok, doc = True, json.loads(urllib.request.urlopen(
-                urllib.request.Request(u, headers={"User-Agent": "TVBoxAgg"}),
-                timeout=20).read())
+            # read() 一定要带上限：有的源会返回无限流（或超大文件），
+            # 无脑 read 会把整轮聚合卡死 —— 这个坑 0.9.15 遇到过。
+            with urllib.request.urlopen(
+                    urllib.request.Request(u, headers={"User-Agent": "TVBoxAgg"}),
+                    timeout=20) as _r:
+                _raw = _r.read(2 * 1024 * 1024)
+            ok, doc = True, json.loads(_raw)
         except Exception as e:                          # noqa: BLE001
             ok, doc = False, {}
             log("  LibreTV 源拉取失败 %s：%s" % (u[-36:], type(e).__name__))
