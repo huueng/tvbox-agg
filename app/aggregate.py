@@ -669,15 +669,27 @@ def site_tags(row):
             names.append(str(c.get("type_name") or ""))
         else:
             names.append(str(c or ""))
-    names.append(str(row.get("name") or ""))
-    blob = " ".join(names)
+    site_name = str(row.get("name") or "")
+    names.append(site_name)
     out = []
     for tag, kws in TAG_RULES:
+        # 站名直接命中 → 一定算（「初忆|4KMP」「88 • 看球」这种专业站）
         if tag == "4K":
-            if re.search(r"(?i)(4k|hdr|蓝光|超清|原盘)", blob):
+            if re.search(r"(?i)(4k|hdr|蓝光|超清|原盘|原画)", site_name):
                 out.append(tag)
+                continue
+        elif any(k in site_name for k in kws):
+            out.append(tag)
             continue
-        if any(k in blob for k in kws):
+        # 只看分类：要命中 2 个以上才算
+        # （综合站有 60 个分类，什么都沾一点，只标 1 个会把所有站打成全类型）
+        hits = 0
+        for n in names[:-1]:
+            if any(k in n for k in kws):
+                hits += 1
+                if hits >= 2:
+                    break
+        if hits >= 2:
             out.append(tag)
     return out
 
