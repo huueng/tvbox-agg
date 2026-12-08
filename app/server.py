@@ -40,7 +40,7 @@ import sys
 import state as ST
 
 # 版本号：发版时只改这里（面板、HTTP 头、更新检查都读它）
-VERSION = "0.9.17"
+VERSION = "0.9.18"
 REGISTRY = "ghcr.io"
 IMAGE_REPO = "huueng/tvbox-agg"
 import threading
@@ -1340,7 +1340,8 @@ class Handler(BaseHTTPRequestHandler):
                             "ok": False,
                             "error": "连上了，但这些目录里没有子目录或视频文件"})
                     return self._send(200, {"ok": True, "classes": [
-                        {"name": c["type_name"]} for c in cls]})
+                        {"id": c["type_id"], "name": c["type_name"]}
+                        for c in cls]})
                 if body.get("url") is None:
                     return self._send(200, AL.load_cfg(d))
                 doc = AL.save_cfg(d, {
@@ -1349,7 +1350,8 @@ class Handler(BaseHTTPRequestHandler):
                     "roots": str(body.get("roots") or "").splitlines(),
                     "public_url": body.get("public_url"),
                     "relay": body.get("relay"),
-                    "as_home": body.get("as_home")})
+                    "as_home": body.get("as_home"),
+                    **({"order": body.get("order")} if body.get("order") is not None else {})})
                 return self._send(200, {"ok": True, "alist": doc})
             if path == "/api/mirrors":
                 import discover as D

@@ -202,11 +202,12 @@ td.ops .mini{margin-right:2px}
     鼠标停在站名上能看地址。资源拖后腿就点「屏蔽」，下一轮聚合生效。
   </div>
   <div class="row" style="align-items:center;margin-bottom:6px">
-    <input class="q" style="margin:0" placeholder="按名称 / 地址 / 类型筛选" oninput="filterRows('sources', this.value)">
+    <input class="q" id="srcQ" style="margin:0" placeholder="按名称 / 地址 / 类型筛选" oninput="filterRows('sources', this.value)">
     <button class="mini" onclick="speedAssets()">重测全部</button>
     <button class="mini" onclick="speedFiltered('sources', this)">重测筛选</button>
     <button class="mini" onclick="blockFiltered('sources')">屏蔽筛选</button>
   </div>
+  <div id="tagFilter" class="row" style="flex-wrap:wrap;gap:6px;margin-bottom:8px"></div>
   <div class="twocol" id="sources"></div>
 </div>
 
@@ -439,9 +440,11 @@ td.ops .mini{margin-right:2px}
     <textarea id="s_alist_roots" rows="3" oninput="renderRoots()" style="width:100%;box-sizing:border-box;font-family:ui-monospace,monospace;font-size:12px"
       placeholder="/ssd128/mp4&#10;/music"></textarea>
     <div id="rootsOrder" style="margin-top:6px"></div>
+    <div id="clsOrder" style="margin-top:10px"></div>
   </div>
   <div class="row" style="margin-top:8px;align-items:center">
     <button onclick="testAlist(this)">测试连接</button>
+    <button onclick="loadClasses(this)">分类排序</button>
     <button onclick="testAlistPublic(this)">测试外部地址</button>
     <button class="pri" onclick="saveAlist(this)">保存网盘配置</button>
     <span id="alistTip" class="mut" style="font-size:11px"></span>
@@ -771,6 +774,8 @@ function renderInner(o){
   loadGate();
 
   drawRevive(o);
+  window.__lastO = o;
+  drawTagFilter(o);
   drawWarnDetail(o);
   loadGate();
   const cp = (o.settings && o.settings.custom_path) ? ('/' + o.settings.custom_path) : '/custom';
@@ -1576,6 +1581,35 @@ function drawWarnDetail(o){
 }
 function toggleWarn(k){ WARN_OPEN[k] = !WARN_OPEN[k]; loadAll(); }
 
+let TAG_SEL = '';
+function drawTagFilter(o){
+  const box = document.getElementById('tagFilter');
+  if(!box) return;
+  const tags = o.site_tags || {};
+  const cnt = {};
+  Object.keys(tags).forEach(function(k){
+    (tags[k] || []).forEach(function(t){ cnt[t] = (cnt[t] || 0) + 1; });
+  });
+  const keys = Object.keys(cnt).sort(function(a, b){ return cnt[b] - cnt[a]; });
+  if(!keys.length){ box.innerHTML = '<span class="mut" style="font-size:11px">（本轮还没有标签数据，跑一轮聚合后出现）</span>'; return; }
+  box.innerHTML = '<span class="mut" style="font-size:11px;line-height:24px">按标签筛：</span>' +
+    keys.map(function(t){
+      const on = (TAG_SEL === t);
+      return `<button class="mini" style="${on ? 'background:#1f6feb;color:#fff;border-color:#1f6feb' : ''}" ` +
+        `onclick="pickTag('${esc(t)}')">${esc(t)} ${cnt[t]}</button>`;
+    }).join('') +
+    (TAG_SEL ? '<button class="mini" onclick="pickTag(\'\')">清除</button>' +
+               `<button class="mini" onclick="blockFiltered('sources')">屏蔽这 ${cnt[TAG_SEL] || 0} 个</button>` : '');
+}
+
+function pickTag(t){
+  TAG_SEL = (TAG_SEL === t) ? '' : t;
+  const q = document.getElementById('srcQ');
+  if(q) q.value = TAG_SEL;
+  filterRows('sources', TAG_SEL);
+  if(window.__lastO) drawTagFilter(window.__lastO);
+}
+
 function drawRevive(o){
   const box = document.getElementById('reviveCard');
   const tb = document.getElementById('reviveTable');
@@ -1652,6 +1686,53 @@ async function gateAllow(btn, on, url){
     toast(r.error ? r.error : (on ? '已放行，下轮聚合生效' : '已恢复拦截'), !!r.error);
     loadGate();
   }finally{ btn.disabled = false; }
+}
+
+let CLS_LIST = [];
+async function loadClasses(btn){
+  const box = document.getElementById('clsOrder');
+  if(!box) return;
+  const t = tick(btn, '读取中');
+  try{
+    const r = await api('/api/alist/test', {url: 1});
+    if(!r.ok){ box.innerHTML = `<span class="bad">${esc(r.error || '读取失败')}</span>`; return; }
+    CLS_LIST = (r.classes || []).map(function(c){ return {id: c.id, name: c.name}; });
+    drawClsOrder();
+  }catch(e){ box.innerHTML = '<span class="bad">出错：' + e + '</span>'; }
+  finally{ t(); }
+}
+
+function drawClsOrder(){
+  const box = document.getElementById('clsOrder');
+  if(!box) return;
+  if(!CLS_LIST.length){ box.innerHTML = ''; return; }
+  box.innerHTML =
+    '<div class="mut" style="font-size:11px;margin-bottom:4px">分类顺序（客户端里的 Tab 顺序），用 ↑ ↓ 调，最后点「保存顺序」：</div>' +
+    CLS_LIST.map(function(c, i){
+      return `<div style="display:flex;gap:6px;align-items:center;margin:3px 0;font-size:12px">` +
+        `<span class="mut" style="width:18px">${i + 1}</span>` +
+        `<span style="flex:1">${esc(c.name)}</span>` +
+        `<button class="mini" onclick="moveCls(${i},-1)" ${i === 0 ? 'disabled' : ''}>↑</button>` +
+        `<button class="mini" onclick="moveCls(${i},1)" ${i === CLS_LIST.length - 1 ? 'disabled' : ''}>↓</button>` +
+        `</div>`;
+    }).join('') +
+    `<button class="mini" style="margin-top:6px" onclick="saveClsOrder(this)">保存顺序</button>`;
+}
+
+function moveCls(i, d){
+  const j = i + d;
+  if(j < 0 || j >= CLS_LIST.length) return;
+  const t = CLS_LIST[i]; CLS_LIST[i] = CLS_LIST[j]; CLS_LIST[j] = t;
+  drawClsOrder();
+}
+
+async function saveClsOrder(btn){
+  const t = tick(btn, '保存中');
+  try{
+    const r = await api('/api/alist', {order: CLS_LIST.map(function(c){ return c.id; })});
+    if(r.error) return toast(r.error, true);
+    toast('顺序已保存，下一轮聚合/重建后生效');
+  }finally{ t(); }
 }
 
 function renderRoots(){

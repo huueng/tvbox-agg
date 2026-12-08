@@ -102,6 +102,12 @@ def save_cfg(data_dir, doc):
     doc["public_url"] = str(doc.get("public_url") or "").strip().rstrip("/")
     doc["relay"] = 1 if doc.get("relay") else 0
     doc["as_home"] = 1 if doc.get("as_home") else 0
+    # 分类顺序：没传就沿用旧的（不然每次保存都把用户排好的顺序冲掉）
+    if "order" in doc:
+        doc["order"] = [int(x) for x in (doc.get("order") or [])
+                        if str(x).isdigit()]
+    else:
+        doc["order"] = (load_cfg(data_dir) or {}).get("order") or []
     ST.save_file(cfg_path(data_dir), doc)
     _CFG_CACHE.update(ts=0.0, doc=None)
     return doc
@@ -292,6 +298,17 @@ def _classes(cfg, data_dir=None):
                 seen.add(root)
                 out.append({"type_id": tid(root, data_dir), "type_name": nm,
                             "type_pid": 0})
+
+    # 手动排序：cfg["order"] 里是 type_id 的顺序（面板里用 ↑↓ 调）
+    order = []
+    for x in (cfg.get("order") or []):
+        try:
+            order.append(int(x))
+        except (TypeError, ValueError):
+            pass
+    if order:
+        idx = {v: i for i, v in enumerate(order)}
+        out.sort(key=lambda c: idx.get(c["type_id"], 10 ** 6))
     return out
 
 
