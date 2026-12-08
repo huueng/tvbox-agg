@@ -40,7 +40,7 @@ import sys
 import state as ST
 
 # 版本号：发版时只改这里（面板、HTTP 头、更新检查都读它）
-VERSION = "0.9.16"
+VERSION = "0.9.17"
 REGISTRY = "ghcr.io"
 IMAGE_REPO = "huueng/tvbox-agg"
 import threading
@@ -2212,6 +2212,8 @@ class Handler(BaseHTTPRequestHandler):
         have = {(x.get("url") if isinstance(x, dict) else x) for x in reg["configs"]}
 
         # 先并行探一下每个地址是什么类型（TVBox 配置 / LibreTV 源 / m3u 直播列表）
+        # 注意：skipped 必须在这里就初始化，探测循环里会往里 append
+        added, skipped, as_lives = [], [], []
         _cand = []
         for u in items:
             if not u.lower().startswith(("http://", "https://")):
@@ -2236,7 +2238,6 @@ class Handler(BaseHTTPRequestHandler):
             with cf.ThreadPoolExecutor(max_workers=6) as ex:
                 _kinds = dict(ex.map(_probe, _cand))
 
-        added, skipped, as_lives = [], [], []
         for u in _cand:
             kind = _kinds.get(u, "tvbox")
             nm = name if (name and len(items) == 1) else ""
