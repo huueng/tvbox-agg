@@ -948,7 +948,8 @@ function renderInner(o){
     `<button class="mini" onclick="act('remove','${esc(s.api)}')">删除</button>`;
 
   function cmsRow(s) {
-    const tags = (s.searchable === 0 ? '<span class="tag red">不可搜</span>' : '') +
+    const tags = (s.tags || []).map(function(t){ return `<span class="tag">${esc(t)}</span>`; }).join('') +
+      (s.searchable === 0 ? '<span class="tag red">不可搜</span>' : '') +
       (pin.has(s.api) ? '<span class="tag blue">置顶</span>' : '') +
       (off.has(s.api) ? '<span class="tag red">禁用</span>' : '');
     const stt = off.has(s.api) ? '<span class="bad">已禁用</span>'
@@ -974,7 +975,8 @@ function renderInner(o){
     else if (x.blocked) stt = '<span class="bad">已屏蔽</span>';
     else if (sp.tested) stt = sp.ttfb ? '<span class="ok">可测</span>' : '<span class="warn">不可达</span>';
     else stt = '<span class="mut">未测</span>';
-    const tags = x.pinned ? '<span class="tag blue">优先</span>' : '';
+    const tags = (x.tags || []).map(function(t){ return `<span class="tag">${esc(t)}</span>`; }).join('') +
+      (x.pinned ? '<span class="tag blue">优先</span>' : '');
     let ops = x.blocked
       ? `<button class="mini" onclick="blockSite('${esc(x.name)}', false)">解除</button>`
       : `<button class="mini" onclick="blockSite('${esc(x.name)}', true)">屏蔽</button>`;
@@ -1584,10 +1586,12 @@ let TAG_SEL = '';
 function drawTagFilter(o){
   const box = document.getElementById('tagFilter');
   if(!box) return;
-  // 用 tag_map 统计（覆盖 CMS + 扩展），和表格里点下去能筛出来的数量一致
+  // 只统计「站点总表里真的会显示出来的行」—— 数字要和点下去筛出来的条数一致
   const cnt = {};
-  Object.keys(o.tag_map || {}).forEach(function(k){
-    ((o.tag_map || {})[k] || []).forEach(function(t){ cnt[t] = (cnt[t] || 0) + 1; });
+  const feed = function(x){ (x.tags || []).forEach(function(t){ cnt[t] = (cnt[t] || 0) + 1; }); };
+  (o.sources || []).forEach(feed);
+  ((o.ext_sites && o.ext_sites.items) || []).forEach(function(x){
+    if((x.used || []).length) feed(x);
   });
   const keys = Object.keys(cnt).sort(function(a, b){ return cnt[b] - cnt[a]; });
   if(!keys.length){ box.innerHTML = '<span class="mut" style="font-size:11px">（本轮还没有标签数据，跑一轮聚合后出现）</span>'; return; }
