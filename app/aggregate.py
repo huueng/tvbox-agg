@@ -1147,6 +1147,17 @@ REASON_INVALID = "配置无效"
 REASON_LOCAL = "依赖本机地址"
 REASON_PAN = "网盘或需要登录"
 REASON_NOTICE = "公告或推广"
+REASON_UTILITY = "功能/配置页"
+
+# 功能/配置页站点：不是影视内容站。客户端若把它排在首站，首页会变成
+# 「弹幕设置 / 网盘配置 / 本地文件」这种设置界面而不是海报墙 —— 必须过滤。
+# 按名字 + 已知的配置页 spider api 匹配。
+UTILITY_NAME = re.compile(
+    r"(弹幕设置|网盘配置|配置中心|本地文件|配置管理|功能设置|播放设置|解码设置|关于我们)"
+    r"|我的[｜|]")
+UTILITY_API = re.compile(
+    r"(?i)^csp_(aaconfigamns|configcenter|localfile|tgyunpanlocal|"
+    r"panuc|panquark|panbaidu|panali|panmarket|网盘集合)$")
 
 LOCAL_HOSTS = re.compile(
     r"(?i)(127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\]|"
@@ -1191,6 +1202,8 @@ def site_reason(site):
         return REASON_PAN
     if NOTICE_NAMES.search(name) and not any(k in name for k in NOTICE_KEEP):
         return REASON_NOTICE
+    if UTILITY_NAME.search(name) or UTILITY_API.match(api):
+        return REASON_UTILITY
     return None
 
 

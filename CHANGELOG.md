@@ -1,5 +1,34 @@
 # 更新日志
 
+## 0.9.29 — 2026-12-16
+
+**jar 安全扫描放行口径调整**（只拦真正危害的）：
+
+| 行为 | 之前 | 现在 |
+|---|---|---|
+| 夹带原生库 `.so` | blocked | **warn**（放行） |
+| 含强制关闭应用代码 | blocked | warn |
+| 含 `ProcessBuilder` / `Runtime.exec` 引用 | blocked | warn |
+| 以 `img+` 伪装分发 | blocked | warn（照常下载扫描） |
+| 尝试安装应用 | blocked | blocked |
+| 尝试提权（`/system/bin/su` 等） | blocked | blocked |
+| 结构异常（zip 炸弹/路径穿越/解不开） | blocked | blocked |
+
+原因：Yoursmile.jar 只命中「dex 字符串表里有 ProcessBuilder 类名」——又是类引用表的噪音，
+不是真的调用；`.so` 则正经营销 jar 常见（图片/加密库）。实测把 XC.json 这种纯 jar 配置
+的 100 站误杀到只剩 30 站。旧缓存（policy 2）自动失效重扫（`POLICY = 3`）。
+
+**新：过滤「功能/配置页」站点**（不进任何输出档）：
+
+- 名字含：弹幕设置 / 网盘配置 / 配置中心 / 本地文件 / 我的｜XX 等
+- 或 api 是 `csp_AAConfigAmns` / `csp_ConfigCenter` / `csp_LocalFile` / `csp_TgYunPanLocal` / `csp_PanUc` 等
+
+之前它们会排在输出第一位 —— 客户端把首站当首页就显示成「综合配置/网盘配置/弹幕配置」
+几个 tab，不是海报墙。现在记进「需要留意」的原因「功能/配置页」。
+
+隔离验证（只聚合 XC.json）：放行后输出 **30 → 60 站**，功能类残留 0，首站变为内容站「杜北」。
+
+
 ## 0.9.28 — 2026-12-16
 
 **修：TVBoxOSC (q215613905) 报「配置解析失败」**。

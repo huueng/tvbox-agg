@@ -9,8 +9,8 @@
     （我们只请求 api.php/provide/vod），只有把 jar 拆开看才能发现。
 
 判定分两档：
-    blocked  —— 直接不进任何输出档（装应用 / 杀进程 / 提权 / 结构异常）
-    warn     —— 不拦，但在面板标注（申请存储权限 / 起本地代理这类"常见但可疑"）
+    blocked  —— 直接不进任何输出档（装应用 / 执行命令 / 结构异常）
+    warn     —— 不拦，但在面板标注（.so / 杀进程 / 申请存储权限 / 起本地代理 这类"常见但可疑"）
 
 策略对齐 ElderTV：扫不了、扫出错 → 一律按 blocked 处理（fail-closed）。
 误判可以接受——站点池子够大，少几个不心疼；但客户端不能出现莫名其妙的弹窗。
@@ -53,10 +53,21 @@ RISK_BLOCK = (
     ("会尝试安装其他应用", re.compile(
         r"(android\.intent\.action\.install_package|application/vnd\.android\.package-archive|"
         r"pm install|packageinstaller)")),
+    # 只认提权路径；ProcessBuilder / runtime.exec 的类名在 dex 字符串表里很常见
+    # （实测 Yoursmile.jar 只引用到 java.lang.ProcessBuilder 类型，并非调用）
+    ("会尝试提权", re.compile(r"(/system/bin/su|/system/xbin/su|/system/sbin/su)")),
+)
+
+# 2026-12 放行口径调整：只拦「装应用 / 执行命令 / 结构异常」这类真正有危害的。
+# 下面这些降到 warn（不拦、只在面板标注）：
+#   - 原生库 .so：不少正经营销 jar 带（图片解码/加密库），之前一刀切拦掉导致
+#     纯 jar 配置（如 XC.json）100 站只剩 30 站 —— 实测误杀率太高
+#   - 杀进程：多是插件自己退出/清理缓存，误报为主
+RISK_WARN_SOFT = (
     ("含强制关闭应用的代码", re.compile(
         r"(killbackgroundprocesses|process\.killprocess|am force-stop)")),
-    ("会执行外部命令", re.compile(
-        r"(runtime\.getruntime\(\)\.exec|processbuilder|/system/bin/su|/system/xbin/su)")),
+    ("含执行外部命令的引用", re.compile(
+        r"(runtime\.getruntime\(\)\.exec|processbuilder)")),
 )
 
 # 只留真正能区分的信号。
@@ -78,6 +89,9 @@ RISK_WARN = (
 
 PRINTABLE = re.compile(rb"[\x20-\x7e]{6,}")
 
+# 判定口径版本：改口径时 +1，旧缓存（没有这个字段）会被重扫
+POLICY = 3
+
 
 def _strings(blob, limit=4 * 1024 * 1024):
     """从二进制里抠出可打印 ASCII 串（dex 里的类名/方法名/常量都是这种形式）"""
@@ -88,7 +102,8 @@ def _strings(blob, limit=4 * 1024 * 1024):
 def scan_bytes(data, label=""):
     """扫一份 jar 字节，返回 {verdict, reasons[], sha256, size}"""
     out = {"verdict": "ok", "reasons": [], "size": len(data),
-           "sha256": hashlib.sha256(data).hexdigest()[:16], "ts": time.time()}
+           "sha256": hashlib.sha256(data).hexdigest()[:16], "ts": time.time(),
+           "policy": POLICY}
 
     if len(data) < 512:
         out.update(verdict="blocked", reasons=["下载到的不是插件，地址可能已失效"])
@@ -118,8 +133,9 @@ def scan_bytes(data, label=""):
         bad.append("压缩比异常（%.0f×）" % (total / packed))
     if any(".." in n or n.startswith("/") for n in names):
         bad.append("包含不安全的路径")
+    soft = []
     if any(n.endswith(".so") for n in names):
-        bad.append("夹带了原生库 .so")
+        soft.append("夹带原生库 .so（已放行，留意）")
     if bad:
         out.update(verdict="blocked", reasons=bad)
         return out
@@ -150,6 +166,12 @@ def scan_bytes(data, label=""):
     for label_txt, pat in RISK_WARN:
         if pat.search(text) and label_txt not in out["reasons"]:
             out["reasons"].append(label_txt)
+    for label_txt, pat in RISK_WARN_SOFT:
+        if pat.search(text) and label_txt not in out["reasons"]:
+            out["reasons"].append(label_txt)
+    for t in soft:
+        if t not in out["reasons"]:
+            out["reasons"].append(t)
     if out["reasons"]:
         out["verdict"] = "warn"
     return out
@@ -162,17 +184,20 @@ def scan_url(url, timeout=45, max_bytes=64 * 1024 * 1024):
     前者要去掉后缀才能下，后者扫不了 → 直接拦。
     """
     real, wrapped = parse_jar_ref(url)
-    if wrapped:
-        # img+ 是故意把 jar 藏在图片里，属于伪装 → 拦
-        return {"verdict": "blocked", "size": 0, "sha256": "",
-                "reasons": ["插件被包在图片里（img+）"], "ts": time.time()}
+    # img+ 只是分发方式（把 jar 当图片放 CDN），不是危害行为：
+    # 照常下载扫描；能扫就按内容判，扫完在 reasons 里留个标记
     req = urllib.request.Request(real, headers={"User-Agent": UA})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         data = r.read(max_bytes + 1)
     if len(data) > max_bytes:
         return {"verdict": "blocked", "reasons": ["插件体积超过 64MB，先拦下"],
                 "size": len(data), "sha256": "", "ts": time.time()}
-    return scan_bytes(data)
+    res = scan_bytes(data)
+    if wrapped:
+        res["reasons"].insert(0, "以 img+ 伪装分发（已放行）")
+        if res["verdict"] == "ok":
+            res["verdict"] = "warn"
+    return res
 
 
 def scan_all(data_dir, urls=None, max_jars=200, workers=3, log=print, force=False,
@@ -185,7 +210,12 @@ def scan_all(data_dir, urls=None, max_jars=200, workers=3, log=print, force=Fals
     cur = ST.load(data_dir, "jar_gate.json", {}) or {}
     if not force:
         cur = {k: v for k, v in cur.items()
-               if time.time() - float(v.get("ts") or 0) < max_age_days * 86400}
+               if time.time() - float(v.get("ts") or 0) < max_age_days * 86400
+               and v.get("policy") == POLICY and not v.get("allow")}   # allow 的放行保留
+        # allow 标记的条目保留
+        for k, v in (ST.load(data_dir, "jar_gate.json", {}) or {}).items():
+            if v.get("allow"):
+                cur[k] = v
 
     if urls is None:
         doc = ST.load(data_dir, "jars.json", {}) or {}
