@@ -744,10 +744,14 @@ class TestJarGate(unittest.TestCase):
         self.assertEqual(r["verdict"], "blocked")
         self.assertIn("会尝试安装其他应用", r["reasons"])
 
-    def test_exec_blocked(self):
+    def test_exec_reference_is_warn_only(self):
+        # 2026-12 口径：dex 字符串表里出现 ProcessBuilder/exec 类是类引用表噪音
+        # （实测 Yoursmile.jar 只引用到 java.lang.ProcessBuilder 类型），降为 warn
         data = self._zip({"classes.dex":
                           b"a" + b"Runtime.getRuntime().exec" + b"b" * 600})
-        self.assertEqual(JG.scan_bytes(data)["verdict"], "blocked")
+        r = JG.scan_bytes(data)
+        self.assertEqual(r["verdict"], "warn")
+        self.assertTrue(any("执行外部命令" in x for x in r["reasons"]))
 
     def test_path_traversal_blocked(self):
         data = self._zip({"../../etc/passwd": b"x" * 800})
@@ -755,10 +759,18 @@ class TestJarGate(unittest.TestCase):
         self.assertEqual(r["verdict"], "blocked")
         self.assertTrue(any("路径" in x for x in r["reasons"]))
 
-    def test_native_so_blocked(self):
-        data = self._zip({"lib/arm64/libx.so": b"\x7fELF" + b"x" * 400})
+    def test_native_so_is_warn_only(self):
+        # 正经营销 jar 带 .so 很常见（图片/加密库），放行只标注
+        data = self._zip({"lib/arm64/libx.so": b"\x7fELF" + b"x" * 400,
+                          "classes.dex": b"normal code " * 200})
         r = JG.scan_bytes(data)
-        self.assertEqual(r["verdict"], "blocked")
+        self.assertEqual(r["verdict"], "warn")
+        self.assertTrue(any(".so" in x for x in r["reasons"]))
+
+    def test_su_blocked(self):
+        data = self._zip({"classes.dex":
+                          b"a" + b"/system/bin/su" + b"b" * 600})
+        self.assertEqual(JG.scan_bytes(data)["verdict"], "blocked")
 
     def test_storage_permission_is_warn_only(self):
         # 之前把 WRITE_EXTERNAL_STORAGE / ServerSocket 当告警，结果 27/64 个 jar 全命中——
