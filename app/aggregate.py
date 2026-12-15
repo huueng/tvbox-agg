@@ -2907,6 +2907,11 @@ def run_pipeline(seeds_path=None, out_dir=None, workers=3, timeout=20,
     if custom is not None:
         _dump.append(("custom.json", custom))
     for fn, doc in _dump:
+        # lives 为空数组时不要输出这个键：TVBoxOSC (q215613905) 的 ApiConfig 里
+        # 只要 has("lives") 就会 lives_groups.get(0) —— 空数组直接抛
+        # IndexOutOfBoundsException，导致整份配置"配置解析失败"（实测复现）。
+        if isinstance(doc, dict) and "lives" in doc and not doc.get("lives"):
+            doc = {k: v for k, v in doc.items() if k != "lives"}
         with open(os.path.join(out_dir, fn), "w", encoding="utf-8") as f:
             json.dump(doc, f, ensure_ascii=False, indent=1)
 
