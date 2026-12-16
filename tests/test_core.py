@@ -257,10 +257,23 @@ class TestM3uOutput(unittest.TestCase):
         self.assertIn("湖南卫视", out)
         self.assertNotIn("上海新闻", out)
 
-    def test_local_only(self):
-        out = L.to_m3u(self._doc(), "local")
-        self.assertIn("上海新闻", out)
-        self.assertNotIn("CCTV1", out)
+    def test_local_removed(self):
+        # 2026-12-16：直播只出央视+卫视（IPv4/IPv6 分开 4 组），地方台不再输出
+        out = L.to_m3u(self._doc(), "main")
+        self.assertNotIn("上海新闻", out)
+
+    def test_v6_grouped_separately(self):
+        d = self._doc()
+        d["cctv"]["CCTV1"].append(
+            {"url": "http://[2409::1]/1.m3u8", "height": 1080, "ms": 90,
+             "rank": 4, "v6": True})
+        out = L.to_m3u(d, "main")
+        self.assertIn('group-title="央视"', out)
+        self.assertIn('group-title="央视·IPv6"', out)
+        self.assertIn("http://[2409::1]/1.m3u8", out)
+        v6only = L.to_m3u(d, "main", only="cctv6")
+        self.assertIn("[2409::1]", v6only)
+        self.assertNotIn("卫视", v6only)
 
     def test_lines_per_channel(self):
         out = L.to_m3u(self._doc(), "main", lines_per=1)
@@ -268,11 +281,6 @@ class TestM3uOutput(unittest.TestCase):
         self.assertEqual(len([x for x in out.split("\n") if x.startswith("http")]), 2)
         self.assertEqual(out.count("#EXTINF"), 2)
 
-    def test_tvbox_lives_shape(self):
-        d = L.to_tvbox_lives(self._doc(), "main")
-        self.assertIn("lives", d)
-        self.assertEqual(len(d["lives"]), 2)
-        self.assertIn("urls", d["lives"][0])
 
 
 class TestScheduler(unittest.TestCase):

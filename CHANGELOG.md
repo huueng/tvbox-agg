@@ -1,5 +1,32 @@
 # 更新日志
 
+## 0.9.33 — 2026-12-16 直播精简 + 修 TVBox 直播无输出
+
+### 修「直播节目 90% 没有输出」
+
+根因：`tvbox.json` 的 `lives` 写成了「频道 → urls」的频道数组；
+TVBoxOSC / fongmi 的 `lives` 每个元素是**一个直播源地址**（`{name,type:0,url,playerType}`），
+`loadLiveApi` 从元素里取 `url` 取不到 → 直播页几乎全空。
+
+现在 `embed_lives` 写标准格式，给 4 个入口（央视 / 卫视 × IPv4 / IPv6）：
+```
+"lives": [
+  {"name":"聚合直播 · 央视",   "type":0,"playerType":1,"epg":"","url":"<base>/cctv.m3u?g=cctv4"},
+  {"name":"聚合直播 · 卫视",   ... "url":"<base>/cctv.m3u?g=sat4"},
+  {"name":"聚合直播 · 央视·IPv6", ... "url":"...?g=cctv6"},
+  {"name":"聚合直播 · 卫视·IPv6", ... "url":"...?g=sat6"}
+]
+```
+（`/cctv.m3u?g=` 只出指定组；不带 g 仍是 4 组全量）
+
+### 直播精简：只央视 + 卫视，IPv4 / IPv6 分开
+
+- `/cctv.m3u` 组：`央视`(v4) / `卫视`(v4) / `央视·IPv6`(v6) / `卫视·IPv6`(v6)
+- 不再出「IPV6央视」混合组，不再有地方台/港澳台
+- `to_tvbox_lives`（旧的频道数组写法，无调用）删除
+- 测试：新增 v6 分组用例；local 输出用例改为断言已移除
+
+
 ## 0.9.32 — 2026-12-16 精简第三步：站点类型分类器
 
 新增 `app/sitetype.py`（规则词典，不用模型）：站名关键词 → spider api → 体检分类名 → 未分类。

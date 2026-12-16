@@ -1150,32 +1150,29 @@ def _ordered(chans, kind="cctv"):
 
 
 def to_m3u(doc, group_filter=None, lines_per=4, drop_bad=True,
-           local_lines=None):
-    """输出 m3u：每台取质量最好的若干条线路
+           local_lines=None, only=None):
+    """输出 m3u：只央视 + 卫视，IPv4 / IPv6 分开成 4 组
 
-    group_filter: "main" = 央视+卫视（主接口）｜"local" = 仅地方台
-                  None/"all" = 全量（央视+卫视+港澳台+地方台，副接口用这个）
-    local_lines: 地方台单独给几条（不给就和 lines_per 一样）
+    组名：央视 / 卫视 / 央视·IPv6 / 卫视·IPv6
+    only: 只出某一组（cctv4 / sat4 / cctv6 / sat6）—— 给 TVBox lives 分源用
+    group_filter / local_lines 仅为兼容旧调用保留（2026-12-16 起只出央视+卫视，不再有地方台）
     """
+    _c4, _c6 = split_v6(doc.get("cctv") or {})
+    _s4, _s6 = split_v6(doc.get("sat") or {})
+    groups = (
+        ("cctv4", "央视", _c4, "cctv"),
+        ("sat4", "卫视", _s4, "sat"),
+        ("cctv6", "央视·IPv6", _c6, "cctv"),
+        ("sat6", "卫视·IPv6", _s6, "sat"),
+    )
     lines = ["#EXTM3U"]
-    groups = []
-    if group_filter in (None, "main"):
-        _cctv4, _cctv6 = split_v6(doc.get("cctv") or {})
-        _sat = dict(doc.get("sat") or {})
-        # 2026-12-16：港澳台不再并进卫视（只出央视+卫视）
-        _sat4, _sat6 = split_v6(_sat)
-        groups.append(("央视", _cctv4, "cctv"))
-        groups.append(("卫视", _sat4, "sat"))
-        _v6 = dict(_cctv6)
-        _v6.update(_sat6)
-        if _v6:
-            groups.append(("IPV6央视", _v6, "cctv"))
-    if group_filter in (None, "local", "other"):
-        groups.append(("地方台", doc.get("local") or {}, "local"))
-    for gname, chans, kind in groups:
-        lp = local_lines if (kind == "local" and local_lines) else lines_per
+    for gid, gname, chans, kind in groups:
+        if only and gid != only:
+            continue
+        if not chans:
+            continue
         for ch in _ordered(chans, kind):
-            for v in pick_lines(chans[ch], lp, drop_bad):
+            for v in pick_lines(chans[ch], lines_per, drop_bad):
                 h = v["height"] or 0
                 tag = ("4K" if h >= 2160 else "1080P" if h >= 1080 else
                        "720P" if h >= 720 else "高清" if h >= 480 else "")
@@ -1187,31 +1184,3 @@ def to_m3u(doc, group_filter=None, lines_per=4, drop_bad=True,
                              % (ch, gname, label))
                 lines.append(v["url"])
     return "\n".join(lines) + "\n"
-
-
-def to_tvbox_lives(doc, group_filter=None, lines_per=4, drop_bad=True):
-    """TVBox 的 lives 结构：{"lives":[{"name":"台","urls":[{"name":"线路n","url":...}]}]}"""
-    groups = []
-    if group_filter in (None, "main"):
-        _c4, _c6 = split_v6(doc.get("cctv") or {})
-        _s2 = dict(doc.get("sat") or {})
-        _s2.update(doc.get("hmt") or {})
-        _s4, _s6 = split_v6(_s2)
-        groups.append((_c4, "cctv"))
-        groups.append((_s4, "sat"))
-        _m6 = dict(_c6)
-        _m6.update(_s6)
-        if _m6:
-            groups.append((_m6, "sat"))
-    if group_filter in (None, "local", "other"):
-        groups.append((doc.get("local") or {}, "local"))
-    out = []
-    for chans, kind in groups:
-        for ch in _ordered(chans, kind):
-            urls = []
-            for v in pick_lines(chans[ch], lines_per, drop_bad):
-                urls.append({"name": "%s %s %dms" % (
-                    v["height"] or "live", "rank%d" % v["rank"], v["ms"]),
-                    "url": v["url"]})
-            out.append({"name": ch, "urls": urls})
-    return {"lives": out, "name": "聚合直播"}

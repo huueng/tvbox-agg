@@ -38,7 +38,7 @@ import sys
 import state as ST
 
 # 版本号：发版时只改这里（面板、HTTP 头、更新检查都读它）
-VERSION = "0.9.32"
+VERSION = "0.9.33"
 REGISTRY = "ghcr.io"
 IMAGE_REPO = "huueng/tvbox-agg"
 import threading
@@ -1023,9 +1023,12 @@ class Handler(BaseHTTPRequestHandler):
                 os.path.dirname(os.path.abspath(CFG["seeds"])), "settings.json"))
             per = int(stg.get("live_lines_per") or 5)
             drop_bad = True      # 固化：分片取不到的线路不输出（原 live_drop_seg_bad）
+            only = str((q.get("g") or [""])[0] or "").strip().lower() or None
+            if only not in (None, "cctv4", "sat4", "cctv6", "sat6"):
+                only = None
             access_hit("live:main", 0, self.headers.get("User-Agent", "")[:36],
                        self._client_ip())
-            return self._send(200, L.to_m3u(doc, "main", per, drop_bad),
+            return self._send(200, L.to_m3u(doc, "main", per, drop_bad, only=only),
                               "audio/x-mpegurl; charset=utf-8")
         if path == "/api/update/check":
             if not self._auth_ok(q):

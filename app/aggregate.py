@@ -903,29 +903,33 @@ def stamp_first_site(doc, stamp):
             sites[0]["name"] = ("%s  %s" % (stamp, nm)).strip()
 
 
-def embed_lives(doc, data_dir, max_channels=80, lines_per=4):
-    """把测过的央视+卫视频道塞进配置的 lives 字段
+def embed_lives(doc, data_dir, base="", lines_per=4):
+    """把直播入口写进配置的 lives（TVBox 标准格式）
 
-    TVBox 系客户端的「直播」页读的就是配置里的 lives；不写进去的话，用户还得自己
-    去「直播地址」里填 m3u，实测影视仓那个对话框还经常加不进去。
+    TVBox / fongmi 的 lives 每个元素是「一个直播源地址」：{name, type:0, url, playerType}。
+    之前写的是「频道 -> urls」的频道表，客户端 loadLiveApi 取不到 url —— 直播页几乎全空。
+    现在按 央视 / 卫视 × IPv4 / IPv6 给 4 个入口，分别指向 /cctv.m3u?g=<组>。
     """
+    base = (base or "").rstrip("/")
+    if not base:
+        return doc
     try:
         with open(os.path.join(data_dir, "live_tested.json"), encoding="utf-8") as f:
             t = json.load(f)
     except Exception:
         return doc
-    out = []
+    has = {"cctv4": False, "sat4": False, "cctv6": False, "sat6": False}
     for grp in ("cctv", "sat"):
-        for name, lines in sorted((t.get(grp) or {}).items()):
-            urls = [{"name": "%sP %dms" % (v.get("height") or "直播", v.get("ms") or 0),
-                     "url": v["url"]}
-                    for v in lines[:max(1, lines_per)] if v.get("url")]
-            if urls:
-                out.append({"name": name, "urls": urls})
-            if len(out) >= max_channels:
-                break
-        if len(out) >= max_channels:
-            break
+        for _nm, lines in (t.get(grp) or {}).items():
+            for v in lines or []:
+                if not v.get("url"):
+                    continue
+                has[grp + ("6" if v.get("v6") else "4")] = True
+    names = (("cctv4", "聚合直播 · 央视"), ("sat4", "聚合直播 · 卫视"),
+             ("cctv6", "聚合直播 · 央视·IPv6"), ("sat6", "聚合直播 · 卫视·IPv6"))
+    out = [{"name": nm, "type": 0, "playerType": 1, "epg": "",
+            "url": "%s/cctv.m3u?g=%s" % (base, gid)}
+           for gid, nm in names if has[gid]]
     if out:
         doc["lives"] = out
     return doc
@@ -2685,7 +2689,7 @@ def run_pipeline(seeds_path=None, out_dir=None, workers=3, timeout=20,
                 _doc["sites"] = _keep
     if int(stg.get("embed_lives", 1)):
         for _doc in (tvbox,):
-            embed_lives(_doc, data_dir, lines_per=int(stg.get("live_lines_per") or 4))
+            embed_lives(_doc, data_dir, proxy_base or "")
     # 网盘（Alist）：做成一个普通 CMS 站点；排第几由 home_site 决定
     _asite = None
     try:
