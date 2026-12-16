@@ -38,7 +38,7 @@ import sys
 import state as ST
 
 # 版本号：发版时只改这里（面板、HTTP 头、更新检查都读它）
-VERSION = "0.9.31"
+VERSION = "0.9.32"
 REGISTRY = "ghcr.io"
 IMAGE_REPO = "huueng/tvbox-agg"
 import threading
@@ -52,6 +52,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import aggregate as A
 import alist as AL
 import live as L
+import sitetype
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -1403,6 +1404,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": True, "block": blk})
             if path == "/api/block":
                 return self._send(200, self._block(body))
+            if path == "/api/sitetypes":
+                return self._send(200, self._sitetype_set(body))
             if path == "/api/probe":
                 return self._send(200, self._probe_one(body))
             if path == "/api/password":
@@ -1667,6 +1670,17 @@ class Handler(BaseHTTPRequestHandler):
             return {"total": len(sites), "cms": len(sites) - len(ext),
                     "ext": len(ext), "parses": len(doc.get("parses") or []),
                     "sources": len(doc.get("sources") or [])}
+        # 站点类型（第 3 步）：按当前输出站点算分布 + 未分类清单（面板可手动归类）
+        _tdefs = [[tid, label, 1 if dflt else 0] for tid, label, dflt in sitetype.TYPES]
+        _tov = sitetype.load_overrides(self._data_dir())
+        _tc, _tunk = {}, []
+        for _s in (CACHE.get("tvbox") or {}).get("sites") or []:
+            _t = sitetype.type_of(_s, _tov)
+            _tc[_t] = _tc.get(_t, 0) + 1
+            if _t == "unknown":
+                _tunk.append({"key": _s.get("key") or "",
+                              "name": _s.get("name") or "",
+                              "kind": "cms" if _s.get("type") == 1 else "ext"})
         return {
             "last_run": CACHE.get("last_run"),
             "running": CACHE["running"],
@@ -1692,6 +1706,9 @@ class Handler(BaseHTTPRequestHandler):
             "pending": [A.norm(x.get("api", ""))
                         for x in A.load_sources_doc(CFG["seeds"]).get("sources", [])
                         if x.get("pending")],
+            "type_defs": _tdefs, "type_counts": _tc,
+            "type_unknown": _tunk[:300], "type_unknown_n": len(_tunk),
+            "type_overrides": len(_tov),
             "lastgood": self._lastgood_meta(),
             "configs": self._configs_list(),
             "config_limit": int((A.load_settings(os.path.join(
@@ -2155,6 +2172,26 @@ class Handler(BaseHTTPRequestHandler):
         "report.json", "report.md", "alist", "cms", "api", "export.txt",
         "healthz", "refresh", "devtest", "favicon.ico",
     }
+
+    def _sitetype_set(self, body):
+        """面板「未分类 → 指定类型」：写进 data/sitetypes.json（按 key 覆盖）"""
+        d = self._data_dir()
+        ov = sitetype.load_overrides(d)
+        key = str(body.get("key") or "").strip()
+        typ = str(body.get("type") or "").strip()
+        if not key:
+            return {"ok": False, "error": "缺少站点 key"}
+        if typ and typ not in sitetype.LABELS:
+            return {"ok": False, "error": "没有这个类型"}
+        if typ:
+            ov[key] = typ
+        else:
+            ov.pop(key, None)
+        try:
+            sitetype.save_overrides(d, ov)
+        except Exception as e:
+            return {"ok": False, "error": "保存失败：%s" % e}
+        return {"ok": True, "n": len(ov)}
 
     def _settings(self, body):
         path = os.path.join(self._data_dir(), "settings.json")

@@ -870,5 +870,44 @@ def A_next_run(stg, last_ts):
     return S._next_run_ts(stg, last_ts)
 
 
+
+class TestSiteType(unittest.TestCase):
+    def test_classify_basic(self):
+        import sitetype as S
+        cases = {"橘汁┃4K": "uhd", "六月┃有声": "audiobook", "喵喵短剧": "short",
+                 "五星体育": "sports", "爱奇艺合集": "collection", "夸克网盘": "pan",
+                 "京剧戏曲": "opera", "音乐MV": "music", "磁力搜索": "magnet",
+                 "纪录片之家": "doc", "三伍┃电影": "movie", "韩剧": "series",
+                 "天天影视": "unknown"}
+        for name, want in cases.items():
+            self.assertEqual(S.classify(name), want, name)
+
+    def test_override_wins(self):
+        import sitetype as S
+        self.assertEqual(S.classify("天天影视", override="variety"), "variety")
+
+    def test_api_fallback(self):
+        import sitetype as S
+        self.assertEqual(S.classify("随便什么站", "csp_TingBook"), "audiobook")
+
+    def test_parse_keep(self):
+        import sitetype as S
+        self.assertIn("movie", S.parse_keep(""))
+        self.assertEqual(S.parse_keep("movie,series"), {"movie", "series"})
+        self.assertIn("unknown", S.parse_keep(""))
+
+    def test_build_filters_types(self):
+        assets = {"sites": [
+            {"name": "测试电影", "api": "c1", "kind": "jar", "jar": "j1"},
+            {"name": "测试音乐站", "api": "c2", "kind": "jar", "jar": "j2"},
+        ]}
+        doc = A.build_shell_profile(
+            "t", [], assets, None, kinds=("jar",), max_assets=5, max_sites=10,
+            asset_ok={"j1": True, "j2": True}, keep_types={"movie"})
+        names = [x["name"] for x in doc["sites"]]
+        self.assertIn("测试电影", names)
+        self.assertNotIn("测试音乐站", names)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

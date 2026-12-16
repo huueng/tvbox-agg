@@ -212,6 +212,21 @@ td.ops .mini{margin-right:2px}
 </div>
 
 <div class="card">
+  <h2>站点类型 <span class="mut" id="typeSummary"></span></h2>
+  <div class="mut" style="margin-bottom:6px;font-size:11px">
+    按「站名关键词 → spider api → 分类名」自动归类（规则词典，不依赖模型）。
+    要输出哪些类型：设置 → 输出 → 保留的类型。「未分类」默认保留，可在下面手动指定
+    （写进 data/sitetypes.json，下一轮生效；也会立刻从「未分类」里消失）。
+  </div>
+  <div id="typeChips" class="row" style="flex-wrap:wrap;gap:6px;margin-bottom:8px"></div>
+  <details>
+    <summary style="cursor:pointer;font-size:12px">未分类站点 <span id="typeUnknownN"></span></summary>
+    <input class="q" id="typeUnknownQ" placeholder="筛选未分类站点" oninput="filterTypeUnknown(this.value)" style="margin-top:6px">
+    <div id="typeUnknownList" style="max-height:300px;overflow:auto"></div>
+  </details>
+</div>
+
+<div class="card">
   <h2>未使用 / 备用站点 <span class="mut" id="benchCount"></span></h2>
   <div class="row" style="align-items:center;margin-bottom:6px">
     <input class="q" style="margin:0" placeholder="筛选" oninput="filterRows('bench', this.value)">
@@ -359,6 +374,10 @@ td.ops .mini{margin-right:2px}
     </select></div>
     <div class="si"><span>扩展站点数（CMS 之外最多带几个）</span><input id="s_ext_default" type="number" min="0" max="600"></div>
     <div class="si"><span title="点播聚合时，把当时已测好的央视+卫视线路写进配置的 lives；直播还没跑过就写入空">输出里带直播（1开/0关）</span><input id="s_embed_lives" type="number" min="0" max="1"></div>
+    <div class="si" style="align-items:flex-start;flex-direction:column;gap:4px">
+      <span>保留的类型（只输出勾上的；未分类默认保留）</span>
+      <div id="keepTypesBox" class="row" style="flex-wrap:wrap;gap:4px 10px"></div>
+    </div>
     <div class="si"><span>最多解析几条配置线路</span><input id="s_max_configs" type="number" min="1" max="200"></div>
     <div class="si"><span>对外地址（反代域名，留空自动探测）</span><input id="s_base_url" type="text" style="width:300px" placeholder="https://agg.example.com:812"></div>
   </div>
@@ -685,6 +704,13 @@ function renderInner(o){
   const st = o.settings || {};
   for(const k of ['active_max','merge_room','max_categories','embed_lives','stamp_name','stamp_suffix','ext_default','bench_latency','bench_every','config_days','max_configs','max_per_asset','live_active_n','live_big_days','live_small_days','speed_hours','interval_hours','live_lines_per','interval_mode','daily_at','update_mirror','home_site','alist_site','custom_path','custom_name','custom_home','custom_on','custom_cms','custom_jar','custom_py','custom_js','custom_pan','bench_days'])
     if(document.getElementById('s_' + k)) document.getElementById('s_' + k).value = st[k] ?? '';
+  const ktb = document.getElementById('keepTypesBox');
+  if(ktb && (o.type_defs || []).length){
+    const kts = new Set(String(st.keep_types || '').split(',').map(x => x.trim()).filter(Boolean));
+    ktb.innerHTML = o.type_defs.map(([id, label]) =>
+      `<label style="font-size:11px;white-space:nowrap;display:inline-flex;align-items:center;gap:3px">` +
+      `<input type="checkbox" class="keepType" value="${id}"${kts.has(id) ? ' checked' : ''}> ${esc(label)}</label>`).join('');
+  }
   document.getElementById('daysHint').textContent = st.config_days || 5;
 
   const p = o.profiles || {};
@@ -757,6 +783,7 @@ function renderInner(o){
   drawRevive(o);
   window.__lastO = o;
   drawTagFilter(o);
+  drawTypeInfo(o);
   drawWarnDetail(o);
   loadGate();
   const cp = (o.settings && o.settings.custom_path) ? ('/' + o.settings.custom_path) : '/custom';
@@ -1556,6 +1583,50 @@ function drawWarnDetail(o){
 function toggleWarn(k){ WARN_OPEN[k] = !WARN_OPEN[k]; loadAll(); }
 
 let TAG_SEL = '';
+let TYPE_UNK = [];
+function drawTypeInfo(o){
+  const chips = document.getElementById('typeChips');
+  if(!chips) return;
+  const defs = o.type_defs || [];
+  const cnt = o.type_counts || {};
+  if(!defs.length){
+    chips.innerHTML = '<span class="mut" style="font-size:11px">（下一轮聚合后出现）</span>';
+    return;
+  }
+  chips.innerHTML = defs.map(([id, label]) =>
+    `<span style="display:inline-block;padding:2px 8px;border:1px solid var(--line);border-radius:10px;font-size:11px${cnt[id] ? '' : ';opacity:.45'}">` +
+    `${esc(label)} <b>${cnt[id] || 0}</b></span>`).join('');
+  TYPE_UNK = o.type_unknown || [];
+  const n = document.getElementById('typeUnknownN');
+  if(n) n.textContent = '（' + (o.type_unknown_n != null ? o.type_unknown_n : TYPE_UNK.length) + ' 个）';
+  const q = document.getElementById('typeUnknownQ');
+  filterTypeUnknown(q ? q.value : '');
+}
+function filterTypeUnknown(q){
+  const box = document.getElementById('typeUnknownList');
+  if(!box) return;
+  const k = String(q || '').trim().toLowerCase();
+  const list = TYPE_UNK.filter(x => !k || String(x.name || '').toLowerCase().includes(k));
+  if(!list.length){
+    box.innerHTML = '<div class="mut" style="font-size:11px;padding:6px">（没有未分类站点）</div>';
+    return;
+  }
+  const defs = (window.__lastO && window.__lastO.type_defs) || [];
+  const opts = '<option value="">归到类型…</option>' +
+    defs.filter(([id]) => id !== 'unknown').map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
+  box.innerHTML = '<table class="tb">' + list.map(x =>
+    `<tr><td style="font-size:12px">${esc(x.name)}</td>` +
+    `<td class="mut" style="font-size:11px">${esc(x.kind)}</td>` +
+    `<td><select onchange="setSiteType('${esc(x.key)}', this.value)" style="max-width:140px">${opts}</select></td></tr>`
+  ).join('') + '</table>';
+}
+async function setSiteType(key, type){
+  if(!type) return;
+  const r = await api('/api/sitetypes', {key: key, type: type});
+  if(r.error) return toast(r.error, true);
+  toast('已归类为「' + type + '」，下一轮聚合生效'); loadAll();
+}
+
 function drawTagFilter(o){
   const box = document.getElementById('tagFilter');
   if(!box) return;
@@ -1758,6 +1829,11 @@ async function saveSettings(){
   for(const k of ['active_max','merge_room','max_categories','embed_lives','stamp_name','ext_default','bench_latency','bench_every','config_days','max_configs','max_per_asset','live_active_n','live_big_days','live_small_days','speed_hours','interval_hours','live_lines_per','alist_site','custom_on','custom_cms','custom_jar','custom_py','custom_js','custom_pan','bench_days']){
     const v = parseInt(document.getElementById('s_' + k).value, 10);
     if(!isNaN(v)) body[k] = v;
+  }
+  const kts = [...document.querySelectorAll('.keepType:checked')].map(e => e.value);
+  if(document.querySelectorAll('.keepType').length){
+    if(!kts.length) return toast('至少保留一种类型', true);
+    body.keep_types = kts.join(',');
   }
   const r = await api('/api/settings', body);
   if(r.error) return toast('保存失败：' + r.error, true);

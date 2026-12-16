@@ -33,6 +33,7 @@ import ssl
 import sys
 
 import state as ST
+import sitetype
 import time
 import urllib.error
 import urllib.parse
@@ -1223,7 +1224,8 @@ def build_shell_profile(cfg_name, cms_sites, assets_doc, proxy_base=None,
                         max_per_asset=10, max_parses=20, max_flags=100,
                         asset_ok=None, block=None, label="全量", log=print,
                         include_pan=False, max_categories=12, blocked_jars=None,
-                        sort_mode="latency", speed=None, block_tags=""):
+                        sort_mode="latency", speed=None, block_tags="",
+                        keep_types=None, type_overrides=None):
     """给「壳子类客户端」的 profile：CMS + 指定类型的扩展站点（jar / js / py）
 
     * CMS 部分照旧：只带本轮在线的，走 /cms 代理，保留 searchable
@@ -1235,6 +1237,36 @@ def build_shell_profile(cfg_name, cms_sites, assets_doc, proxy_base=None,
     block = block or {"names": [], "assets": []}
     if not include_pan:
         cms_sites = [s for s in cms_sites if not is_pan(s)]
+
+    # ---- 站点类型过滤（只输出勾选的类型；未分类默认算保留）
+    _kt = set(keep_types) if keep_types else set()
+    _tov = type_overrides or {}
+    _type_dropped = {}
+    _type_warn = []
+
+    def _stype(s0, key=None, classes=None):
+        t = None
+        if _tov:
+            t = _tov.get(key or "") or _tov.get(str(s0.get("api") or ""))
+        return sitetype.classify(s0.get("name") or "", s0.get("api") or "",
+                                 classes, t)
+
+    def _tdrop(name, api, key, t):
+        _type_dropped[t] = _type_dropped.get(t, 0) + 1
+        _type_warn.append({"name": str(name or "")[:40],
+                           "api": str(api or "")[:160],
+                           "key": str(key or ""),
+                           "why": "类型不保留（%s）" % sitetype.label(t)})
+
+    if _kt:
+        _cms_keep = []
+        for s in cms_sites:
+            _t = _stype(s, s.get("key"), s.get("classes"))
+            if _t in _kt:
+                _cms_keep.append(s)
+            else:
+                _tdrop(s.get("name"), s.get("api"), s.get("key"), _t)
+        cms_sites = _cms_keep
 
     sites = [{
         "key": s["key"],
@@ -1296,6 +1328,25 @@ def build_shell_profile(cfg_name, cms_sites, assets_doc, proxy_base=None,
         raw.sort(key=lambda s0: 0 if (s0.get("name") in pins) else 1)
     blocked = sum(1 for s in raw if is_blocked(s, block))
     raw = [s for s in raw if not is_blocked(s, block)]
+
+    if _kt:
+        _keep2 = []
+        for s0 in raw:
+            _t = _stype(s0, ext_key(s0), None)
+            if _t in _kt:
+                _keep2.append(s0)
+            else:
+                _tdrop(s0.get("name"), s0.get("api"), ext_key(s0), _t)
+        raw = _keep2
+    if _type_dropped:
+        log("  类型过滤：跳过 %s" % "，".join(
+            "%s %d" % (sitetype.label(k), v) for k, v in
+            sorted(_type_dropped.items(), key=lambda kv: -kv[1])))
+    if _type_warn:
+        try:
+            WARN_SINK["items"].extend(_type_warn[:200])
+        except Exception:
+            pass
 
     by_asset = {}
     for s in raw:
@@ -1601,6 +1652,7 @@ SETTING_DEFAULTS = {
     "bench_days": 2,           # 备选接口的初筛间隔（天），只浅解析不探活        # 配置源多久重新拉一次（天）
     "max_categories": 12,    # 每个站点最多铺几个分类 Tab（站点自带几十个，多了没用）
     "sort_mode": "kind",      # 输出顺序：kind=按资源类型(默认) / latency=按响应时间 / name=按名称
+    "keep_types": sitetype.DEFAULT_KEEP,   # 输出哪些站点类型（逗号分隔，定义见 sitetype.TYPES）
     # 自定义档：自己挑类型和数量，输出到独立地址
     "alist_site": 0,
     "custom_on": 0,
@@ -2402,6 +2454,8 @@ def run_pipeline(seeds_path=None, out_dir=None, workers=3, timeout=20,
     # 每 bench_every 轮补探一次；主站数量不足时当轮立刻全探。
     data_dir = os.path.dirname(os.path.abspath(seeds_path))
     stg = load_settings(os.path.join(data_dir, "settings.json"))
+    _keep_types = sitetype.parse_keep(stg.get("keep_types"))
+    _type_ov = sitetype.load_overrides(data_dir)
     active_max = int(os.environ.get("ACTIVE_MAX") or stg["active_max"])
     bench_every = int(os.environ.get("BENCH_EVERY") or stg["bench_every"])
     bench_latency = int(os.environ.get("BENCH_LATENCY") or stg["bench_latency"])
@@ -2553,7 +2607,8 @@ def run_pipeline(seeds_path=None, out_dir=None, workers=3, timeout=20,
     # 唯一输出档（2026-12-16 起默认档 = CMS + jar + js + py，原 /tvbox-all 并入）
     tvbox = build_shell_profile(cfg_name, included, {}, proxy_base,
                                 kinds=("jar", "js", "py"), label="默认",
-                                include_pan=False, max_categories=max_cat)
+                                include_pan=False, max_categories=max_cat,
+                                keep_types=_keep_types, type_overrides=_type_ov)
     direct = build_tvbox(cfg_name, included, None, max_categories=max_cat)
 
     # 有扩展资源池时补上真实站点；没有就保持纯 CMS
@@ -2602,6 +2657,8 @@ def run_pipeline(seeds_path=None, out_dir=None, workers=3, timeout=20,
             kw_default["sort_mode"] = str(stg.get("sort_mode") or "kind")
             kw_default["speed"] = _spd
             kw_default["max_sites"] = int(stg.get("ext_default") or 120)
+            kw_default["keep_types"] = _keep_types
+            kw_default["type_overrides"] = _type_ov
             tvbox = build_shell_profile(cfg_name, alive, assets_doc, proxy_base,
                                         kinds=("jar", "js", "py"), label="默认",
                                         include_pan=False, **kw_default)
