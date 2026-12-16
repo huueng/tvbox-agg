@@ -884,9 +884,12 @@ def _test_channels(channels, data_dir, workers=12, timeout=7, max_test=1500,
             rec = cache.get(c.get("url"))
             if rec is None:
                 return (0, 0)                    # 从没测过，最先测
+            t0 = rec.get("ts") or 0
             if "seg_ok" not in rec:
-                return (1, rec.get("ts") or 0)   # 老缓存缺分片判定，补测一次
-            return (3 if rec.get("ok") else 2, rec.get("ts") or 0)
+                return (1, t0)                   # 老缓存缺分片判定，补测一次
+            if rec.get("ok") and t0 < time.time() - 3 * 86400:
+                return (1, t0)                   # 3 天前测通的：重新验一次（线路会失效）
+            return (3 if rec.get("ok") else 2, t0)
         seen_host, out = set(), []
         for c in sorted(arr, key=keyof):
             h = (_us(c.get("url") or "").hostname or "").lower()
@@ -963,7 +966,8 @@ def _test_channels(channels, data_dir, workers=12, timeout=7, max_test=1500,
     _jdump(cache_path, cache)
 
     # 结果从「缓存」里取：这样多轮采样能累积，不会每轮从零开始
-    fresh = now - 7 * 86400
+    # 只输出 3 天内测通的线路（原来 7 天：抽测发现约 4 成线路 5 小时后已失效）
+    fresh = now - 3 * 86400
     by_ch = {}
     for url, rec in cache.items():
         if not rec.get("ok") or (rec.get("ts") or 0) < fresh:
