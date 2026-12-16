@@ -38,7 +38,7 @@ import sys
 import state as ST
 
 # 版本号：发版时只改这里（面板、HTTP 头、更新检查都读它）
-VERSION = "0.9.30"
+VERSION = "0.9.31"
 REGISTRY = "ghcr.io"
 IMAGE_REPO = "huueng/tvbox-agg"
 import threading
@@ -566,10 +566,10 @@ def _live_tick(data_dir, force_big=False, force_small=False, force_screen=False,
     import live as L
     stg = A.load_settings(os.path.join(data_dir, "settings.json"))
     n = int(stg.get("live_active_n") or 10)
-    auto = bool(int(stg.get("live_auto_promote") or 0))
+    auto = True                   # 固化：备选源自动补位（原 live_auto_promote）
     big_d = int(stg.get("live_big_days") or 3)
     small_d = int(stg.get("live_small_days") or 1)
-    bench_d = int(stg.get("live_bench_days") or 2)
+    bench_d = 2                   # 固化（原 live_bench_days）
     now = time.time()
     st = _live_state(data_dir)
 
@@ -585,9 +585,7 @@ def _live_tick(data_dir, force_big=False, force_small=False, force_screen=False,
 
     # 墓碑复检：到期的试一次，通了就回备选
     try:
-        revive = L.tomb_check(data_dir, log=log,
-                              days=int(stg.get("live_tomb_days") or 15),
-                              max_fail=int(stg.get("live_tomb_max_fail") or 5))
+        revive = L.tomb_check(data_dir, log=log, days=15, max_fail=5)
         for u, nm in revive or []:
             L.revive_source(data_dir, u, nm)
         if revive:
@@ -607,12 +605,11 @@ def _live_tick(data_dir, force_big=False, force_small=False, force_screen=False,
     if force_big or due("last_big", big_d):
         doc2 = L.load_lives(data_dir)
         L.big_refresh(data_dir, doc2.get("items") or [], active_n=n, log=log,
-                      max_test=int(stg.get("live_max_test") or 1500))
+                      max_test=1500)
         st["last_big"] = st["last_small"] = now
         did.append("大聚合")
     elif force_small or due("last_small", small_d):
-        L.small_test(data_dir, log=log,
-                     max_test=int(stg.get("live_max_test") or 1500))
+        L.small_test(data_dir, log=log, max_test=1500)
         st["last_small"] = now
         did.append("小聚合")
 
@@ -1024,7 +1021,7 @@ class Handler(BaseHTTPRequestHandler):
             stg = A.load_settings(os.path.join(
                 os.path.dirname(os.path.abspath(CFG["seeds"])), "settings.json"))
             per = int(stg.get("live_lines_per") or 5)
-            drop_bad = bool(int(stg.get("live_drop_seg_bad", 1)))
+            drop_bad = True      # 固化：分片取不到的线路不输出（原 live_drop_seg_bad）
             access_hit("live:main", 0, self.headers.get("User-Agent", "")[:36],
                        self._client_ip())
             return self._send(200, L.to_m3u(doc, "main", per, drop_bad),

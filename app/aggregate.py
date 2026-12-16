@@ -1595,20 +1595,14 @@ def dump_sources_doc(path, doc):
 
 SETTING_DEFAULTS = {
     "active_max": 12,        # 主站上限
-    "min_active": 8,         # 主站下限
     "bench_latency": 4000,   # 超过这个延迟且主站够用时进备选
     "bench_every": 4,        # 备选池每 N 轮补探一次
     "config_days": 5,          # 启用接口的拉取间隔（天）
     "bench_days": 2,           # 备选接口的初筛间隔（天），只浅解析不探活        # 配置源多久重新拉一次（天）
-    "config_max_fail": 3,    # 连续拉不到几次就删掉这个配置源
-    "auto_floor": 4,         # 一轮产出的站点少于这个数，判定异常
-    "max_seeds": 120,        # 待聚合源上限（配置源合并时不能无限涨）
-    "probe_budget": 40,      # 每轮最多体检多少个（按最久没探的轮转）
     "max_categories": 12,    # 每个站点最多铺几个分类 Tab（站点自带几十个，多了没用）
     "sort_mode": "kind",      # 输出顺序：kind=按资源类型(默认) / latency=按响应时间 / name=按名称
     # 自定义档：自己挑类型和数量，输出到独立地址
     "alist_site": 0,
-    "block_tags": "",         # 按标签屏蔽，逗号分隔：音乐,儿童          # 是否把网盘做成一个站点（0=不输出，只是配了网盘也不加）
     "custom_on": 0,
     "custom_path": "custom",
     "custom_name": "自用",
@@ -1620,18 +1614,11 @@ SETTING_DEFAULTS = {
     "custom_pan": 1,
     # 首站：douban=内置豆瓣 / alist=网盘 / none=都不用（三者互斥）
     "home_site": "douban",
-    "douban_first": 1,        # 旧键，仅为读老配置保留
     "stamp_suffix": "",    # 时间后面的文字，用户可改
     "stamp_name": 1,         # 首个站点名前加「聚合时间」，方便判断客户端是不是用的旧配置
-    "live_tomb_days": 15,        # 屏蔽/删除的源多久复检一次（天）
-    "live_tomb_max_fail": 5,     # 连续这么多次复检不通就真删除
-    "live_drop_seg_bad": 1,   # 分片取不到的线路不输出（关掉则保留并排最后）
     "live_active_n": 10,      # 直播优选源个数（其余做备选，不参与常规解析）
-    "live_auto_promote": 1,   # 直播源自动补位：备选价值超过门槛就顶进优选
-    "live_bench_days": 2,     # 备选源初筛间隔（天）
     "live_big_days": 3,       # 大聚合间隔（天）：重新展开 TXT/M3U
     "live_small_days": 1,     # 小聚合间隔（天）：只测线路
-    "live_max_test": 1500,   # 直播每轮最多测多少条线路
     "live_lines_per": 5,     # 每个台输出几条线路（取质量最好的几条）
     "merge_room": 40,        # 单个配置接口一次最多并进多少条 CMS（多轮累积）
     "ext_default": 120,      # 默认档带多少个扩展站点（最终输出 = 这个数 + 采集站点数）
@@ -1644,9 +1631,6 @@ SETTING_DEFAULTS = {
     "speed_hours": 12,       # 扩展资源测速多久重测一次
     "max_per_asset": 30,     # 同一个 jar/js/py 最多带几个站点（配置里常见几十个站共用一个 jar）
     "max_configs": 10,       # 最多同时解析几条配置线路，其余进备选库（省时间）
-    "auto_promote": 1,       # 主线路不够时自动从备选库补一条
-    "zero_bench": 2,         # 连续几次解析出 0 个站点就自动下沉到备选库
-    "drop_bench_sites": 0,   # 下沉时是否把已并入的站点一并剔除（默认不剔，删了纯亏）
 }
 
 
@@ -1824,7 +1808,7 @@ def balance_configs(entries, state, settings, log=print):
         demoted.append(e)
 
     promoted = []
-    if int(settings.get("auto_promote", 1)):
+    if True:                      # 固化：主线路不足自动从备选库补位（原 auto_promote）
         bench.sort(key=lambda e: _cfg_score(state.get(e.get("url"))))
         while len(active) < limit and bench:
             e = bench.pop(0)
@@ -2133,7 +2117,7 @@ def sync_config_sources(data_dir, seeds_path=None, settings=None,
     except Exception:
         pass
     days = max(1, int(settings.get("config_days") or 5))
-    max_fail = max(1, int(settings.get("config_max_fail") or 3))
+    max_fail = 3                  # 固化：连续拉不到 3 次删配置源（原 config_max_fail）
     seeds_path = seeds_path or os.path.join(data_dir, "sources.json")
     cfg_path = os.path.join(data_dir, "configs.json")
     try:
@@ -2165,11 +2149,7 @@ def sync_config_sources(data_dir, seeds_path=None, settings=None,
         if now - float((state.get(_c["url"]) or {}).get("last") or 0) >= 6 * 3600:
             revive = _c["url"]
             log("  [CFG] 复活池重试：%s" % revive[:50])
-    if int(settings.get("drop_bench_sites") or 0):
-        for e in demoted:
-            n = drop_sites_of(data_dir, e.get("url"))
-            if n:
-                log("  下沉线路剔除 %d 个已并入站点：%s" % (n, e.get("url")))
+    # （原 drop_bench_sites：下沉不剔除站点，删了纯亏 → 固化不复存在）
 
     for ent in list(entries):
         url = ent.get("url") if isinstance(ent, dict) else ent
@@ -2204,7 +2184,7 @@ def sync_config_sources(data_dir, seeds_path=None, settings=None,
             _is_active = (ent.get("tier") != "bench")
             if _is_active:
                 _merge_lives(data_dir, assets.get("lives") or [], url, log)
-            max_seeds = int(settings.get("max_seeds") or 120)
+            max_seeds = 120       # 固化：源库上限（原 max_seeds）
             _room_cap = int(settings.get("merge_room") or 40)
             room = max(0, min(_room_cap, max_seeds - _count_sources(seeds_path)))
             if _is_active:
@@ -2233,7 +2213,7 @@ def sync_config_sources(data_dir, seeds_path=None, settings=None,
                           + kinds.get("py", 0))
             if total_gain == 0:
                 st["zero"] = int(st.get("zero") or 0) + 1
-                if st["zero"] >= int(settings.get("zero_bench") or 2) \
+                if st["zero"] >= 2 \
                         and isinstance(ent, dict) and ent.get("tier") != "bench":
                     ent["tier"] = "bench"
                     log("  [CFG] 连续 %d 次解析出 0 个站点，下沉到备选库：%s"
@@ -2425,7 +2405,7 @@ def run_pipeline(seeds_path=None, out_dir=None, workers=3, timeout=20,
     active_max = int(os.environ.get("ACTIVE_MAX") or stg["active_max"])
     bench_every = int(os.environ.get("BENCH_EVERY") or stg["bench_every"])
     bench_latency = int(os.environ.get("BENCH_LATENCY") or stg["bench_latency"])
-    probe_budget = int(os.environ.get("PROBE_BUDGET") or stg.get("probe_budget") or 40)
+    probe_budget = len(seeds)     # 固化：不再设预算，每轮全探
     round_no = int(state.get("_round") or 0) + 1
     state["_round"] = round_no
     good = 0
@@ -2531,7 +2511,7 @@ def run_pipeline(seeds_path=None, out_dir=None, workers=3, timeout=20,
 
     kept = merge(rows)
     cand = [r for r in kept if r["alive"] or r.get("grace")]
-    min_active = int(os.environ.get("MIN_ACTIVE", "8"))
+    min_active = 8                # 固化：主站下限（原 min_active）
     pins = [r for r in cand if _ov_match(overrides["pinned"], r["api"], r.get("key"))]
     for r in pins:
         r["_pin"] = 1
@@ -2618,7 +2598,7 @@ def run_pipeline(seeds_path=None, out_dir=None, workers=3, timeout=20,
             except Exception:
                 _spd = {}
             kw_default = {k: v for k, v in common.items() if k != "proxy_base"}
-            kw_default["block_tags"] = str(stg.get("block_tags") or "")
+            kw_default["block_tags"] = ""    # 原设置已删；标签筛选后续由「类型筛选」替代
             kw_default["sort_mode"] = str(stg.get("sort_mode") or "kind")
             kw_default["speed"] = _spd
             kw_default["max_sites"] = int(stg.get("ext_default") or 120)
@@ -2659,9 +2639,7 @@ def run_pipeline(seeds_path=None, out_dir=None, workers=3, timeout=20,
     if _asite:
         _asite = {k: v for k, v in _asite.items() if not str(k).startswith("_")}
 
-    _home = str(stg.get("home_site") or "").strip()
-    if not _home:                       # 老配置没有这个键，按 douban_first 推断
-        _home = "douban" if int(stg.get("douban_first", 1)) else "none"
+    _home = str(stg.get("home_site") or "none").strip()
     _suffix = str(stg.get("stamp_suffix") or "").strip()
 
     if _home == "douban":
@@ -2705,7 +2683,7 @@ def run_pipeline(seeds_path=None, out_dir=None, workers=3, timeout=20,
 
     # 异常兜底：这一轮产出的站点太少（上游集体抖动/配置写坏）就退回上一次成功的
     rolled = False
-    if len(tvbox["sites"]) < int(stg["auto_floor"]):
+    if len(tvbox["sites"]) < 4:           # 固化：产出少于 4 站判为异常（原 auto_floor）
         back = restore_lastgood(data_dir, out_dir, log=log)
         if back:
             tvbox = back["tvbox.json"]
@@ -2775,7 +2753,7 @@ def run_pipeline(seeds_path=None, out_dir=None, workers=3, timeout=20,
         rep["rolled_back"] = True
         with open(os.path.join(out_dir, "report.json"), "w", encoding="utf-8") as f:
             json.dump(rep, f, ensure_ascii=False, indent=1)
-    elif len(tvbox["sites"]) >= int(stg["auto_floor"]):
+    elif len(tvbox["sites"]) >= 4:
         # 正常的一轮才更新快照，免得把坏结果存成"上一次成功"
         try:
             save_lastgood(out_dir, data_dir, {

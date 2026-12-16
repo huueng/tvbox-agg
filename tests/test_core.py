@@ -67,11 +67,12 @@ class TestBalanceConfigs(unittest.TestCase):
         self.assertEqual(len([x for x in out if x["tier"] == "active"]), 4)
         self.assertEqual(len(promoted), 3)
 
-    def test_promote_disabled_keeps_bench(self):
+    def test_promote_always_on_solidified(self):
+        # 2026-12-16 精简：auto_promote 设置已删并固化 = 开（老 settings 里写 0 也无效）
         e = self._mk(6, ["active"] + ["bench"] * 5)
         out, promoted, _ = self._run(e, 4, promote=0)
-        self.assertEqual(promoted, [])
-        self.assertEqual(len([x for x in out if x["tier"] == "active"]), 1)
+        self.assertEqual(len(promoted), 3)
+        self.assertEqual(len([x for x in out if x["tier"] == "active"]), 4)
 
     def test_tier_field_actually_mutated(self):
         e = [{"url": "a", "tier": "active"}, {"url": "b", "tier": "active"}]
@@ -181,8 +182,15 @@ class TestSettings(unittest.TestCase):
     def test_defaults_contain_new_keys(self):
         s = A.load_settings(os.path.join(tempfile.mkdtemp(), "none.json"))
         for k in ("interval_mode", "daily_at", "live_lines_per", "embed_lives",
-                  "max_configs", "live_max_test"):
+                  "max_configs", "home_site", "live_big_days", "live_small_days"):
             self.assertIn(k, s)
+        # 2026-12-16 精简删掉的 16 项不能再回到默认设置里
+        for k in ("probe_budget", "max_seeds", "auto_floor", "min_active",
+                  "config_max_fail", "auto_promote", "zero_bench",
+                  "drop_bench_sites", "douban_first", "block_tags",
+                  "live_max_test", "live_tomb_days", "live_tomb_max_fail",
+                  "live_drop_seg_bad", "live_auto_promote", "live_bench_days"):
+            self.assertNotIn(k, s)
 
 
 class TestCatNames(unittest.TestCase):

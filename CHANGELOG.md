@@ -1,5 +1,46 @@
 # 更新日志
 
+## 0.9.31 — 2026-12-16 精简第二步：设置 51 → 35 项
+
+### 删除/固化（16 项，从 SETTING_DEFAULTS 移除，代码里改为常量）
+
+| 键 | 固化后的值 |
+|---|---|
+| `probe_budget` | 不再限制，**每轮全探** |
+| `max_seeds` | 120 |
+| `auto_floor` | 4 |
+| `min_active` | 8 |
+| `config_max_fail` | 3 |
+| `auto_promote` | 常开 |
+| `zero_bench` | 2 |
+| `drop_bench_sites` | 0（不剔除） |
+| `douban_first` | 仅老配置兼容，删 |
+| `block_tags` | 删（等第三步「类型筛选」替代）；面板「永久屏蔽某类」按钮一并删 |
+| `live_max_test` | 1500 |
+| `live_tomb_days` | 15 |
+| `live_tomb_max_fail` | 5 |
+| `live_drop_seg_bad` | 开（坏分片线路不输出） |
+| `live_auto_promote` | 常开 |
+| `live_bench_days` | 2 |
+
+### 保留：35 项
+
+- **常用（面板直接显示，11）**：interval_mode / daily_at / interval_hours（点播聚合计划）、
+  sort_mode / ext_default / embed_lives / max_configs / base_url
+- **高级（折叠 `<details>`，14）**：active_max / merge_room / max_categories / max_per_asset /
+  bench_latency / bench_every / bench_days / config_days / speed_hours /
+  live_active_n / live_lines_per / live_big_days / live_small_days / update_mirror
+- **自定义档 + 网盘（原样保留，10）**：alist_site + custom_* 9 项
+
+点播/直播的聚合计划保持分开：点播 `interval_* / daily_at`；直播 `live_big_days / live_small_days`。
+
+### 面板
+
+- 设置页分两层：常用直接列出；「高级设置（不常改）」折叠
+- 删除 16 个输入框；`saveSettings` / 回填数组同步更新
+- 删「永久屏蔽「X」类」按钮（block_tags 已删）
+
+
 ## 0.9.30 — 2026-12-16 精简第一步：输出档位 + 直播口径
 
 ### 输出档位只留一个

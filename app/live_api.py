@@ -71,7 +71,7 @@ def doc(data_dir, force=False, log=print, settings=None):
         stg = settings or {}
         doc = L.build_index(items(data_dir), data_dir,
                             log=log, force=force,
-                            max_test=int(stg.get("live_max_test") or 1500))
+                            max_test=1500)
         CACHE["doc"] = doc
         return doc
     finally:
@@ -83,7 +83,7 @@ def bg(data_dir, settings=None):
         stg = settings or {}
         doc = L.build_index(items(data_dir), data_dir,
                             log=print, force=True,
-                            max_test=int(stg.get("live_max_test") or 1500))
+                            max_test=1500)
         CACHE["doc"] = doc
     except Exception as e:
         print("直播测速失败：%s" % e)

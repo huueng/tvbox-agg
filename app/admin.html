@@ -340,16 +340,14 @@ td.ops .mini{margin-right:2px}
     术语对齐 TVBox：<b>采集站点</b>=type 0/1 的 CMS 接口；<b>扩展站点</b>=type 3（jar/js/py 承载）；
     <b>配置接口</b>=多仓/单仓 json。<b>输出站点数 = 采集站点 + 扩展站点</b>。
   </div>
-  <h3 class="setgrp">点播聚合</h3>
+  <h3 class="setgrp">点播聚合计划</h3>
   <div class="setv">
-    <div class="si"><span>默认档采集站点上限</span><input id="s_active_max" type="number" min="1" max="99"></div>
-    <div class="si"><span>单配置一次最多并几条 CMS</span><input id="s_merge_room" type="number" min="1" max="200"></div>
-    <div class="si"><span>每轮体检预算（探多少个源）</span><input id="s_probe_budget" type="number" min="5" max="500"></div>
-    <div class="si"><span>采集源池上限</span><input id="s_max_seeds" type="number" min="10" max="1000"></div>
-    <div class="si"><span>每个站最多几个分类 Tab</span><input id="s_max_categories" type="number" min="1" max="60"></div>
-    <div class="si"><span>单个扩展资源最多带几站</span><input id="s_max_per_asset" type="number" min="1" max="99"></div>
-    <div class="si"><span>进备选池的延迟阈值(ms)</span><input id="s_bench_latency" type="number" min="500" step="500"></div>
-    <div class="si"><span>备选池补探间隔(轮)</span><input id="s_bench_every" type="number" min="1" max="50"></div>
+    <div class="si"><span>聚合周期</span><select id="s_interval_mode" style="width:130px">
+      <option value="daily">每天某个时间</option>
+      <option value="hours">每 N 小时</option>
+    </select></div>
+    <div class="si"><span>每天几点聚合</span><input id="s_daily_at" type="text" placeholder="03:30" style="width:100px"></div>
+    <div class="si"><span>每几小时聚合(0=关闭)</span><input id="s_interval_hours" type="number" min="0" max="168"></div>
   </div>
 
   <h3 class="setgrp">输出</h3>
@@ -359,47 +357,38 @@ td.ops .mini{margin-right:2px}
       <option value="latency">按响应时间</option>
       <option value="name">按名称</option>
     </select></div>
-    <div class="si"><span>默认档扩展站点数</span><input id="s_ext_default" type="number" min="0" max="600"></div>
+    <div class="si"><span>扩展站点数（CMS 之外最多带几个）</span><input id="s_ext_default" type="number" min="0" max="600"></div>
     <div class="si"><span title="点播聚合时，把当时已测好的央视+卫视线路写进配置的 lives；直播还没跑过就写入空">输出里带直播（1开/0关）</span><input id="s_embed_lives" type="number" min="0" max="1"></div>
-  </div>
-
-  <h3 class="setgrp">配置接口</h3>
-  <div class="setv">
-    <div class="si"><span>启用的配置接口上限</span><input id="s_max_configs" type="number" min="1" max="200"></div>
-    <div class="si"><span>接口不足时自动补位(1开/0关)</span><input id="s_auto_promote" type="number" min="0" max="1"></div>
-    <div class="si"><span>连续几次 0 产出转备选</span><input id="s_zero_bench" type="number" min="1" max="9"></div>
-    <div class="si"><span>产出低于此数退回备选</span><input id="s_auto_floor" type="number" min="1" max="50"></div>
-    <div class="si"><span>拉取间隔(天)</span><input id="s_config_days" type="number" min="1" max="90"></div>
-    <div class="si"><span>连续失败几次移除</span><input id="s_config_max_fail" type="number" min="1" max="20"></div>
-    <div class="si"><span>备选接口初筛间隔(天)</span><input id="s_bench_days" type="number" min="1" max="30"></div>
-  </div>
-
-  <h3 class="setgrp">直播</h3>
-  <div class="setv">
-    <div class="si"><span>优选源个数</span><input id="s_live_active_n" type="number" min="1" max="50"></div>
-    <div class="si"><span>源自动补位(1开/0关)</span><input id="s_live_auto_promote" type="number" min="0" max="1"></div>
-    <div class="si"><span>大聚合间隔(天)</span><input id="s_live_big_days" type="number" min="1" max="30"></div>
-    <div class="si"><span>小聚合间隔(天)</span><input id="s_live_small_days" type="number" min="1" max="7"></div>
-    <div class="si"><span>备选初筛间隔(天)</span><input id="s_live_bench_days" type="number" min="1" max="30"></div>
-    <div class="si"><span>每轮最多测几条线路</span><input id="s_live_max_test" type="number" min="100" max="20000" step="100"></div>
-    <div class="si"><span>每个台输出几条线路</span><input id="s_live_lines_per" type="number" min="1" max="20"></div>
-    <div class="si"><span>分片取不到的线路不输出(1开/0关)</span><input id="s_live_drop_seg_bad" type="number" min="0" max="1"></div>
-    <div class="si"><span>屏蔽/删除的源多少天复检</span><input id="s_live_tomb_days" type="number" min="1" max="90"></div>
-    <div class="si"><span>复检连续失败几次就真删</span><input id="s_live_tomb_max_fail" type="number" min="1" max="20"></div>
-  </div>
-
-  <h3 class="setgrp">全局</h3>
-  <div class="setv">
-    <div class="si"><span>聚合周期</span><select id="s_interval_mode" style="width:130px">
-      <option value="daily">每天某个时间</option>
-      <option value="hours">每 N 小时</option>
-    </select></div>
-    <div class="si"><span>每天几点聚合</span><input id="s_daily_at" type="text" placeholder="03:30" style="width:100px"></div>
-    <div class="si"><span>每几小时聚合(0=关闭)</span><input id="s_interval_hours" type="number" min="0" max="168"></div>
-    <div class="si"><span>扩展资源测速间隔(小时)</span><input id="s_speed_hours" type="number" min="1" max="168"></div>
+    <div class="si"><span>最多解析几条配置线路</span><input id="s_max_configs" type="number" min="1" max="200"></div>
     <div class="si"><span>对外地址（反代域名，留空自动探测）</span><input id="s_base_url" type="text" style="width:300px" placeholder="https://agg.example.com:812"></div>
-    <div class="si"><span>镜像/加速地址（检查更新用）</span><input id="s_update_mirror" type="text" style="width:280px" placeholder="ghcr.nju.edu.cn/huueng/tvbox-agg"></div>
   </div>
+
+  <details style="margin:10px 0;border:1px dashed rgba(128,128,128,.45);border-radius:8px;padding:6px 10px">
+    <summary style="cursor:pointer;font-weight:600;font-size:12px">高级设置（不常改，改错容易出问题）</summary>
+    <h3 class="setgrp">点播调优</h3>
+    <div class="setv">
+      <div class="si"><span>默认档采集站点上限</span><input id="s_active_max" type="number" min="1" max="99"></div>
+      <div class="si"><span>单配置一次最多并几条 CMS</span><input id="s_merge_room" type="number" min="1" max="200"></div>
+      <div class="si"><span>每个站最多几个分类 Tab</span><input id="s_max_categories" type="number" min="1" max="60"></div>
+      <div class="si"><span>单个扩展资源最多带几站</span><input id="s_max_per_asset" type="number" min="1" max="99"></div>
+      <div class="si"><span>进备选池的延迟阈值(ms)</span><input id="s_bench_latency" type="number" min="500" step="500"></div>
+      <div class="si"><span>备选池补探间隔(轮)</span><input id="s_bench_every" type="number" min="1" max="50"></div>
+      <div class="si"><span>备选接口初筛间隔(天)</span><input id="s_bench_days" type="number" min="1" max="30"></div>
+      <div class="si"><span>配置接口拉取间隔(天)</span><input id="s_config_days" type="number" min="1" max="90"></div>
+      <div class="si"><span>扩展资源测速间隔(小时)</span><input id="s_speed_hours" type="number" min="1" max="168"></div>
+    </div>
+    <h3 class="setgrp">直播（只做央视 + 卫视）</h3>
+    <div class="setv">
+      <div class="si"><span>优选源个数</span><input id="s_live_active_n" type="number" min="1" max="50"></div>
+      <div class="si"><span>每个台输出几条线路</span><input id="s_live_lines_per" type="number" min="1" max="20"></div>
+      <div class="si"><span>直播大聚合间隔(天)</span><input id="s_live_big_days" type="number" min="1" max="30"></div>
+      <div class="si"><span>直播小聚合间隔(天)</span><input id="s_live_small_days" type="number" min="1" max="7"></div>
+    </div>
+    <h3 class="setgrp">系统</h3>
+    <div class="setv">
+      <div class="si"><span>镜像/加速地址（检查更新用）</span><input id="s_update_mirror" type="text" style="width:280px" placeholder="ghcr.nju.edu.cn/huueng/tvbox-agg"></div>
+    </div>
+  </details>
 
   <h3 class="setgrp">首页和网盘（Alist / OpenList）</h3>
   <div class="mut" style="font-size:11px;margin-bottom:8px">
@@ -694,7 +683,7 @@ function renderInner(o){
   const cDedup = c => c.deduped ?? Math.max(0, cProbed(c) - cMerged(c));
 
   const st = o.settings || {};
-  for(const k of ['active_max','merge_room','probe_budget','max_seeds','max_categories','embed_lives','stamp_name','douban_first','stamp_suffix','ext_default','bench_latency','bench_every','config_days','config_max_fail','auto_floor','max_configs','auto_promote','zero_bench','max_per_asset','live_max_test','live_active_n','live_drop_seg_bad','live_tomb_days','live_tomb_max_fail','bench_days','live_auto_promote','live_big_days','live_small_days','live_bench_days','speed_hours','interval_hours','live_lines_per','interval_mode','daily_at','update_mirror','home_site','alist_site','block_tags','custom_path','custom_name','custom_home','custom_on','custom_cms','custom_jar','custom_py','custom_js','custom_pan'])
+  for(const k of ['active_max','merge_room','max_categories','embed_lives','stamp_name','stamp_suffix','ext_default','bench_latency','bench_every','config_days','max_configs','max_per_asset','live_active_n','live_big_days','live_small_days','speed_hours','interval_hours','live_lines_per','interval_mode','daily_at','update_mirror','home_site','alist_site','custom_path','custom_name','custom_home','custom_on','custom_cms','custom_jar','custom_py','custom_js','custom_pan','bench_days'])
     if(document.getElementById('s_' + k)) document.getElementById('s_' + k).value = st[k] ?? '';
   document.getElementById('daysHint').textContent = st.config_days || 5;
 
@@ -1586,8 +1575,7 @@ function drawTagFilter(o){
         `onclick="pickTag('${esc(t)}')">${esc(t)} ${cnt[t]}</button>`;
     }).join('') +
     (TAG_SEL ? '<button class="mini" onclick="pickTag(\'\')">清除</button>' +
-               `<button class="mini" onclick="blockFiltered('sources')">屏蔽这 ${cnt[TAG_SEL] || 0} 个</button>` +
-               `<button class="mini" onclick="blockTag('${esc(TAG_SEL)}')">永久屏蔽「${esc(TAG_SEL)}」类</button>` : '');
+               `<button class="mini" onclick="blockFiltered('sources')">屏蔽这 ${cnt[TAG_SEL] || 0} 个</button>` : '');
 }
 
 function pickTag(t){
@@ -1596,19 +1584,6 @@ function pickTag(t){
   if(q) q.value = TAG_SEL;
   filterRows('sources', TAG_SEL);
   if(window.__lastO) drawTagFilter(window.__lastO);
-}
-
-async function blockTag(tag){
-  if(!tag) return;
-  const cur = String((window.__lastO && window.__lastO.settings && window.__lastO.settings.block_tags) || '');
-  const list = cur.split(',').map(function(x){ return x.trim(); }).filter(Boolean);
-  if(list.indexOf(tag) >= 0) return toast('这个标签已经在永久屏蔽里了');
-  if(!confirm(`永久屏蔽「${tag}」类？\n\n这不是「只挡当前这几个」，而是整个分类都不再输出，以后新增的同类站点也会被挡掉。`)) return;
-  list.push(tag);
-  const r = await api('/api/settings', {block_tags: list.join(',')});
-  if(r.error) return toast(r.error, true);
-  toast(`已把「${tag}」加进永久屏蔽，下一轮聚合生效`);
-  loadAll();
 }
 
 function drawRevive(o){
@@ -1776,15 +1751,11 @@ async function setPassword(){
 
 async function saveSettings(){
   const body = {};
-  // block_tags 只在「点播 → 标签」里改，设置页没有输入框了，
-  // 保存设置时要原样带回，否则会被默认值清空
-  body['block_tags'] = String((window.__lastO && window.__lastO.settings &&
-                               window.__lastO.settings.block_tags) || '');
   for(const k of ['interval_mode','daily_at','sort_mode','stamp_suffix','update_mirror','base_url','home_site','custom_path','custom_name','custom_home']){
     const el2 = document.getElementById('s_' + k);
     if(el2) body[k] = (el2.value || '').trim();
   }
-  for(const k of ['active_max','merge_room','probe_budget','max_seeds','max_categories','embed_lives','stamp_name','douban_first','stamp_suffix','ext_default','bench_latency','bench_every','config_days','config_max_fail','auto_floor','max_configs','auto_promote','zero_bench','max_per_asset','live_max_test','live_active_n','live_drop_seg_bad','live_tomb_days','live_tomb_max_fail','bench_days','live_auto_promote','live_big_days','live_small_days','live_bench_days','speed_hours','interval_hours','live_lines_per','alist_site','custom_on','custom_cms','custom_jar','custom_py','custom_js','custom_pan']){
+  for(const k of ['active_max','merge_room','max_categories','embed_lives','stamp_name','ext_default','bench_latency','bench_every','config_days','max_configs','max_per_asset','live_active_n','live_big_days','live_small_days','speed_hours','interval_hours','live_lines_per','alist_site','custom_on','custom_cms','custom_jar','custom_py','custom_js','custom_pan','bench_days']){
     const v = parseInt(document.getElementById('s_' + k).value, 10);
     if(!isNaN(v)) body[k] = v;
   }
