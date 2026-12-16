@@ -4,12 +4,10 @@
 # 源码可见 · 非开源：禁止商业使用与二次分发，详见仓库根目录 LICENSE。
 """TVBox 聚合器 —— 常驻服务
 
-端点
-  GET  /tvbox           TVBox 单仓 JSON（默认档，客户端填这个）
-  GET  /tvbox-all       全能档（含 js）
-  GET  /libretv         LibreTV-SourceList v2（纯 CMS）
-  GET  /cctv.m3u        直播主（央视+卫视）
-  GET  /other.m3u       直播副（央视+卫视+港澳台+地方台）
+端点（2026-12-16 精简：/tvbox-all 与 /libretv 已移除，原全能档并入 /tvbox）
+  GET  /tvbox           TVBox 单仓 JSON（CMS + jar + js + py，客户端填这个）
+  GET  /cctv.m3u        直播（只央视+卫视，不要港澳台/地方台）
+  GET  /custom          自定义档（面板里开了才生成，路径可改）
   GET  /report.md       体检报告（人看）
   GET  /report.json     体检报告（机读）
   GET  /status          状态面板（HTML），带手动刷新按钮
@@ -40,7 +38,7 @@ import sys
 import state as ST
 
 # 版本号：发版时只改这里（面板、HTTP 头、更新检查都读它）
-VERSION = "0.9.29"
+VERSION = "0.9.30"
 REGISTRY = "ghcr.io"
 IMAGE_REPO = "huueng/tvbox-agg"
 import threading
@@ -59,7 +57,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 CACHE = {
     "tvbox": {"name": "初始化中", "sites": []},
-    "libretv": {"name": "初始化中", "version": 2, "sources": [], "liveSources": []},
     "report": {},
     "last_run": None,
     "last_error": None,
@@ -123,7 +120,6 @@ def log(msg):
 def load_cache():
     """启动时先把上次结果读进内存，客户端立刻可用"""
     for key, fn in (("tvbox", "tvbox.json"), ("report", "report.json"),
-                    ("all", "all.json"), ("ltv", "ltv.json"),
                     ("direct", "tvbox-direct.json"),
                     ("custom", "custom.json")):
         p = os.path.join(CFG["out"], fn)
@@ -159,10 +155,8 @@ def run_once():
             drop_after=CFG["drop_after"], recheck=True, log=log,
             proxy_base=CFG["proxy_base"] or None)
         rep = res["report"]
-        CACHE.update(tvbox=res["tvbox"], libretv=res["libretv"],
-                     ltv=res.get("ltv") or res["libretv"], report=rep,
+        CACHE.update(tvbox=res["tvbox"], report=rep,
                      full=res.get("full") or CACHE.get("full"),
-                     all=res.get("all") or CACHE.get("all"),
                      direct=res.get("direct") or CACHE.get("direct"),
                      custom=res.get("custom") or CACHE.get("custom"),
                      last_run=time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -174,9 +168,9 @@ def run_once():
         threading.Thread(target=lambda: A.speed_test_assets(
             os.path.dirname(os.path.abspath(CFG["seeds"])), log=log),
             daemon=True).start()
-        log("聚合完成：在线 %d / 暂留 %d / 摘除 %d；TVBox %d 站，LibreTV %d 源（%.1fs）" %
+        log("聚合完成：在线 %d / 暂留 %d / 摘除 %d；TVBox %d 站（%.1fs）" %
             (rep["alive"], rep["grace"], rep["dead"], rep["tvbox_sites"],
-             rep["libretv_sources"], rep["elapsed_sec"]))
+             rep["elapsed_sec"]))
         return True
     except Exception as e:
         CACHE["last_error"] = "%s: %s" % (type(e).__name__, e)
@@ -805,7 +799,7 @@ class Handler(BaseHTTPRequestHandler):
         kind=jar / js / py / cms。客户端拿这个配置时只会看到那一个站点，
         能不能出内容一目了然。
         """
-        docs = [CACHE.get("full") or {}, CACHE.get("all") or {}, CACHE.get("tvbox") or {}]
+        docs = [CACHE.get("tvbox") or {}, CACHE.get("full") or {}]
         found = []
         for doc in docs:
             for s0 in doc.get("sites") or []:
@@ -959,19 +953,14 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, _html, "text/html; charset=utf-8")
 
         # === 输出地址（没有别名，没有重定向，写错就是 404）===
-        #   /tvbox        默认档（CMS + jar + py）
-        #   /tvbox-all    全能档（CMS + jar + js + py）
-        #   /libretv      LibreTV 源（纯 CMS 列表）
-        #   /cctv.m3u     直播主（央视 + 卫视）
-        #   /other.m3u    直播副（央视 + 卫视 + 港澳台 + 地方台）
-        _CFG = {"/tvbox": "tvbox", "/tvbox-all": "all"}
-        if path in _CFG:
-            key = _CFG[path]
-            if not CACHE.get(key):
-                return self._send(404, {"error": "%s 档还没生成" % key,
+        #   /tvbox        唯一点播档（CMS + jar + js + py）
+        #   /cctv.m3u     直播（央视 + 卫视）
+        if path == "/tvbox":
+            if not CACHE.get("tvbox"):
+                return self._send(404, {"error": "tvbox 档还没生成",
                                         "hint": "先跑一轮点播聚合"})
-            _txt = self._cfg_text(key)
-            access_hit("cfg:" + key, len(_txt.encode("utf-8")),
+            _txt = self._cfg_text("tvbox")
+            access_hit("cfg:tvbox", len(_txt.encode("utf-8")),
                        self.headers.get("User-Agent", "")[:36], self._client_ip())
             return self._send(200, _txt)
         # 自定义档：路径由设置决定，默认 /custom
@@ -984,10 +973,6 @@ class Handler(BaseHTTPRequestHandler):
             access_hit("cfg:custom", len(_txt.encode("utf-8")),
                        self.headers.get("User-Agent", "")[:36], self._client_ip())
             return self._send(200, _txt)
-        if path == "/libretv":
-            access_hit("cfg:ltv", 0, self.headers.get("User-Agent", "")[:36],
-                       self._client_ip())
-            return self._send(200, CACHE.get("ltv") or CACHE.get("libretv") or {})
         if path in ("/export.txt", "/export"):
             if not self._auth_ok(q):
                 return self._send(401, {"error": "需要登录"},
@@ -1029,7 +1014,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(401, {"error": "需要登录", "login": "/login"})
             return self._send(302, "", "text/html; charset=utf-8",
                               {"Location": self._loc("/login")})
-        if path in ("/cctv.m3u", "/other.m3u"):
+        if path == "/cctv.m3u":
             try:
                 doc = live_doc(log=lambda *a: None)
             except Exception:
@@ -1040,20 +1025,10 @@ class Handler(BaseHTTPRequestHandler):
                 os.path.dirname(os.path.abspath(CFG["seeds"])), "settings.json"))
             per = int(stg.get("live_lines_per") or 5)
             drop_bad = bool(int(stg.get("live_drop_seg_bad", 1)))
-            if path == "/cctv.m3u":
-                access_hit("live:main", 0, self.headers.get("User-Agent", "")[:36],
-                           self._client_ip())
-                return self._send(200, L.to_m3u(doc, "main", per, drop_bad),
-                                  "audio/x-mpegurl; charset=utf-8")
-            # 副接口 = 全量（央视+卫视+港澳台+地方台），地方台每台 2 条
-            if path == "/other.m3u":
-                access_hit("live:local", 0, self.headers.get("User-Agent", "")[:36],
-                           self._client_ip())
-                return self._send(200, L.to_m3u(doc, None, per, drop_bad,
-                                               local_lines=2),
-                                  "audio/x-mpegurl; charset=utf-8")
-            return self._send(404, {"error": "没有这个地址",
-                                    "hint": "直播只有 /cctv.m3u 和 /other.m3u"})
+            access_hit("live:main", 0, self.headers.get("User-Agent", "")[:36],
+                       self._client_ip())
+            return self._send(200, L.to_m3u(doc, "main", per, drop_bad),
+                              "audio/x-mpegurl; charset=utf-8")
         if path == "/api/update/check":
             if not self._auth_ok(q):
                 return self._send(401, {"error": "需要登录"})
@@ -1188,7 +1163,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, payload, ctype,
                               {"X-CMS-Cache": "hit" if cached else "miss"})
         return self._send(404, {"error": "not found", "path": path,
-                                "hint": "/tvbox /tvbox-all /libretv /cctv.m3u /other.m3u /status /refresh /cms/<key>"})
+                                "hint": "/tvbox /cctv.m3u /status /refresh /cms/<key>"})
 
     def do_HEAD(self):
         return self.do_GET()
@@ -1689,7 +1664,6 @@ class Handler(BaseHTTPRequestHandler):
 
     def _overview(self):
         rep = CACHE.get("report") or {}
-        full, allp = CACHE.get("full") or {}, CACHE.get("all") or {}
         def stat(doc):
             sites = doc.get("sites") or []
             ext = [x for x in sites if x.get("type") == 3]
@@ -1710,11 +1684,8 @@ class Handler(BaseHTTPRequestHandler):
                        "probed": rep.get("probed"), "queued": rep.get("queued"),
                        "merged": rep.get("merged"), "deduped": rep.get("deduped"),
                        "orphan": getattr(self, "_orphan_n", 0),
-                       "tvbox": rep.get("tvbox_sites"),
-                       "libretv": rep.get("libretv_sources")},
-            "profiles": {"tvbox": stat(CACHE.get("tvbox") or {}),
-                         "ltv": stat(CACHE.get("ltv") or {}),
-                         "all": stat(allp)},
+                       "tvbox": rep.get("tvbox_sites")},
+            "profiles": {"tvbox": stat(CACHE.get("tvbox") or {})},
             "sources": self._with_usage(rep.get("sources") or []),
             "live": self._live_overview(),
             "bench": rep.get("bench", []),
@@ -1863,16 +1834,13 @@ class Handler(BaseHTTPRequestHandler):
         直接从生成好的 out/*.json 反查，比在内存里推演配额更准。
         """
         m = {}
-        for label, fn in (("默认", "tvbox.json"), ("全能", "all.json")):
+        for label, fn in (("默认", "tvbox.json"),):
             doc = ST.load(CFG["out"], fn, {})
             for s0 in doc.get("sites") or []:
                 if s0.get("key"):
                     m.setdefault(("key", s0["key"]), set()).add(label)
                 if s0.get("api"):
                     m.setdefault(("api", s0["api"]), set()).add(label)
-        # cms（纯 CMS 输出）不能直接拿 site.api 比：开了 /cms 代理后，
-        # 输出里的 api 已经是 <base>/cms/<key>，和 LibreTV 里的上游地址对不上。
-        # 所以从 site_table 反查 key -> 上游 api，再和 ltv.json 的 url 比对。
         # 自定义档
         try:
             _cus = ST.load(CFG["out"], "custom.json", {})
@@ -1881,16 +1849,6 @@ class Handler(BaseHTTPRequestHandler):
                     m.setdefault(("key", s0["key"]), set()).add("自定义")
                 if s0.get("api"):
                     m.setdefault(("api", s0["api"]), set()).add("自定义")
-        except Exception:
-            pass
-        try:
-            doc = ST.load(CFG["out"], "ltv.json", {})
-            ltv_urls = {str(x.get("url") or "").strip()
-                        for x in (doc.get("sources") or [])}
-            for k, (api, _p) in site_table().items():
-                if api and api in ltv_urls:
-                    m.setdefault(("key", k), set()).add("cms")
-                    m.setdefault(("api", api), set()).add("cms")
         except Exception:
             pass
         return m
@@ -2924,20 +2882,13 @@ def main():
     threading.Thread(target=_live_loop, daemon=True).start()
 
     AC.clear_legacy()
-    CACHE.setdefault("libretv", CACHE.get("ltv") or {})
     n_sites = len(CACHE["tvbox"].get("sites", []))
-    n_src = len((CACHE.get("ltv") or {}).get("sources", []))
 
     print("TVBox 聚合器服务启动", flush=True)
     print("  监听      %s:%s" % (a.bind, a.port), flush=True)
-    _all = CACHE.get("all") or {}
-    print("  默认档    %s/tvbox            （%d 站：CMS+jar+py，影视仓用）"
+    print("  TVBox     %s/tvbox            （%d 站：CMS+jar+js+py）"
           % (base, n_sites), flush=True)
-    print("  全能档    %s/tvbox-all        （%d 站：+js）"
-          % (base, len(_all.get("sites") or [])), flush=True)
-    print("  纯 CMS    %s/libretv          （%d 源，LibreTV 用）" % (base, n_src), flush=True)
-    print("  直播主    %s/cctv.m3u          （央视+卫视）" % base, flush=True)
-    print("  直播副    %s/other.m3u         （央视+卫视+港澳台+地方台）" % base, flush=True)
+    print("  直播      %s/cctv.m3u          （央视+卫视）" % base, flush=True)
     print("  面板      %s/status" % base, flush=True)
     print("  定时      %s" % ("关闭" if CFG["interval"] == 0
                               else "每 %.0f 小时" % (CFG["interval"] / 3600)),

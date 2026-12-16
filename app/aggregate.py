@@ -4,12 +4,12 @@
 # 源码可见 · 非开源：禁止商业使用与二次分发，详见仓库根目录 LICENSE。
 """TVBox 源聚合器 —— 最小可用版
 
-链路：sources.json（种子） → 真实体检 → 合并去重 → 同时输出两份 profile
-      out/tvbox.json       TVBox 单仓 JSON（对外地址 /tvbox）
-      out/all.json         全能档（对外 /tvbox-all）
-      out/ltv.json         LibreTV-SourceList v2（对外 /libretv）
+链路：sources.json（种子） → 真实体检 → 合并去重 → 输出一份 profile
+      out/tvbox.json       TVBox 单仓 JSON（对外地址 /tvbox，CMS + jar + js + py）
       out/tvbox-direct.json 只 CMS 不走代理（内部用，不再对外）
+      out/custom.json      自定义档（面板里开了才生成，对外路径由 custom_path 定）
       out/report.json / out/report.md  变更与过滤报告
+（2026-12-16 精简：/tvbox-all 与 /libretv 已移除，原全能档并入默认档）
 
 设计约束（见交接文档 §10）：
   * 服务端不「转换」源类型，只做筛选 + 裁剪 + 打包
@@ -1419,9 +1419,8 @@ def build_shell_profile(cfg_name, cms_sites, assets_doc, proxy_base=None,
 def probe_config_kind(url, timeout=10):
     """先看一眼前 512KB，判断这是哪种配置
 
-    返回 tvbox / libretv / lives / unknown
+    返回 tvbox / lives / unknown
       tvbox   —— TVBox 配置（有 sites），或多仓（json 数组）
-      libretv —— LibreTV-SourceList（有 sources / liveSources）
       lives   —— m3u / 一行一个「台名,url」的直播列表
     """
     try:
@@ -1443,123 +1442,12 @@ def probe_config_kind(url, timeout=10):
         if isinstance(doc, dict):
             if "sites" in doc:
                 return "tvbox", ""
-            if "sources" in doc or "liveSources" in doc:
-                return "libretv", ""
         if isinstance(doc, list):
             return "tvbox", ""          # 多仓
         return "unknown", ""
     if re.search(r"^[^,\n]{1,40},\s*https?://", txt, re.M):
         return "lives", "txt"
     return "unknown", ""
-
-
-def fetch_libretv_sources(data_dir, max_age_days=7, log=print):
-    """把 configs.json 里 kind=libretv 的源拉下来，合并成 LibreTV 的 sources
-
-    结果缓存 7 天，避免每轮聚合都去拉一遍别人的仓库。
-    """
-    cache_path = os.path.join(data_dir, "libretv_sources.json")
-    try:
-        with open(cache_path, encoding="utf-8") as f:
-            cache = json.load(f)
-    except Exception:
-        cache = {}
-    try:
-        with open(os.path.join(data_dir, "configs.json"), encoding="utf-8") as f:
-            reg = json.load(f)
-    except Exception:
-        reg = {}
-    urls = [e.get("url") for e in (reg.get("configs") or [])
-            if isinstance(e, dict) and e.get("kind") == "libretv" and e.get("url")]
-    if not urls:
-        return [], []
-    age = time.time() - float(cache.get("ts") or 0)
-    if cache.get("urls") == urls and age < max_age_days * 86400:
-        return cache.get("sources") or [], cache.get("live") or []
-
-    srcs, lives, seen = [], [], set()
-    for u in urls:
-        try:
-            # read() 一定要带上限：有的源会返回无限流（或超大文件），
-            # 无脑 read 会把整轮聚合卡死 —— 这个坑 0.9.15 遇到过。
-            with urllib.request.urlopen(
-                    urllib.request.Request(u, headers={"User-Agent": "TVBoxAgg"}),
-                    timeout=20) as _r:
-                _raw = _r.read(2 * 1024 * 1024)
-            ok, doc = True, json.loads(_raw)
-        except Exception as e:                          # noqa: BLE001
-            ok, doc = False, {}
-            log("  LibreTV 源拉取失败 %s：%s" % (u[-36:], type(e).__name__))
-        if not ok or not isinstance(doc, dict):
-            continue
-        for x in (doc.get("sources") or []):
-            v = x.get("url") if isinstance(x, dict) else None
-            if v and v not in seen:
-                seen.add(v)
-                srcs.append({"name": x.get("name") or v,
-                             "url": v,
-                             "detail": x.get("detail") or "",
-                             "isAdult": bool(x.get("isAdult"))})
-        for x in (doc.get("liveSources") or []):
-            v = x.get("url") if isinstance(x, dict) else (x if isinstance(x, str) else None)
-            if v and ("L:" + v) not in seen:
-                seen.add("L:" + v)
-                lives.append(x if isinstance(x, dict) else {"name": v, "url": v})
-        log("  LibreTV 源 %s：点播 %d 条、直播 %d 条"
-            % (u[-30:], len(doc.get("sources") or []), len(doc.get("liveSources") or [])))
-
-    ST.save_file(cache_path, {"ts": time.time(), "urls": urls,
-                              "sources": srcs, "live": lives})
-    return srcs, lives
-
-
-def merge_libretv_seeds(seeds_path, data_dir, log=print):
-    """把 LibreTV 专用源里的 CMS 同步进源库
-
-    LibreTV 的每个 source 就是一个苹果CMS接口（`/api.php/provide/vod`），
-    和 TVBox 的 type=1 **完全通用** —— 实测 ac=list 能拿到 40~50 个分类。
-    所以不能只塞进 /libretv，要当成普通采集站参与体检、筛选和所有输出档。
-    """
-    srcs, _lives = fetch_libretv_sources(data_dir, log=log)
-    if not srcs:
-        return 0
-    try:
-        with open(seeds_path, encoding="utf-8") as f:
-            doc = json.load(f)
-    except Exception:
-        doc = {"sources": []}
-    items = doc.get("sources") or []
-    have = {str(x.get("api") or "").rstrip("/") for x in items}
-    n = 0
-    for x in srcs:
-        api = str(x.get("url") or "").strip()
-        if not api or api.rstrip("/") in have:
-            continue
-        items.append({"name": x.get("name") or api, "api": api,
-                      "from": "libretv", "src_name": "LibreTV 专用源"})
-        have.add(api.rstrip("/"))
-        n += 1
-    if n:
-        doc["sources"] = items
-        ST.save_file(seeds_path, doc)
-    return n
-
-
-def build_libretv(cfg_name, sites, max_sources=100):
-    """LibreTV-SourceList v2：只吃 type=1，不吃 spider/XML"""
-    picked = [s for s in sites if s["type"] == 1][:max_sources]
-    return {
-        "name": cfg_name,
-        "version": 2,
-        "sources": [{
-            "name": s["name"],
-            "url": s["api"],
-            "detail": "%s://%s/" % (urlsplit(s["api"]).scheme,
-                                    urlsplit(s["api"]).netloc),
-            "isAdult": False,
-        } for s in picked],
-        "liveSources": [],
-    }
 
 
 # ---------------------------------------------------------------- 状态
@@ -1615,14 +1503,13 @@ def apply_state(results, state, drop_after=3):
 
 # ---------------------------------------------------------------- 报告
 
-def write_report(out_dir, rows, kept, included, tvbox, libretv, elapsed,
+def write_report(out_dir, rows, kept, included, tvbox, elapsed,
                  drop_after=3, bench=None, probed=None, skipped=None):
     # 口径统一在 kept（去重后）上，否则 35 体检 / 25 去重 / 23 在线 三个数对不上：
     #   seeds = deduped + alive + grace + dead   （+ queued 若本轮没全探）
     alive = [r for r in kept if r["alive"]]
     grace = [r for r in kept if r.get("grace") and not r["alive"]]
     dropped = [r for r in kept if not r["alive"] and not r.get("grace")]
-    dropped_from_libretv = [r for r in included if r["type"] != 1]
 
     rep = {
         "generated": time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -1644,12 +1531,8 @@ def write_report(out_dir, rows, kept, included, tvbox, libretv, elapsed,
         "dead": len(dropped),
         "tvbox_sites": len([x for x in (tvbox.get("sites") or [])
                             if not x.get("builtin")]),
-        "libretv_sources": len(libretv["sources"]),
         "dropped": [{"api": r["api"], "name": r["name"], "msg": r["msg"],
                      "fail_streak": r.get("fail_streak")} for r in dropped],
-        "libretv_skipped": [{"api": r["api"], "name": r["name"],
-                             "why": "type=%s，LibreTV 只吃 type=1" % r["type"]}
-                            for r in dropped_from_libretv],
         "bench": [{"key": r.get("key"), "name": r["name"], "api": r["api"],
                    "latency": r.get("latency") or 0, "msg": r.get("msg")}
                   for r in (bench or [])],
@@ -1669,8 +1552,8 @@ def write_report(out_dir, rows, kept, included, tvbox, libretv, elapsed,
          "- 生成时间：%s（耗时 %.1fs）" % (rep["generated"], rep["elapsed_sec"]),
          "- 种子源：%d → 按域名去重后 %d → 在线 **%d**，暂留 %d，摘除 %d" %
          (rep["seeds"], rep["merged"], rep["alive"], rep["grace"], rep["dead"]),
-         "- 输出：TVBox 站点 **%d** 个；LibreTV 源 **%d** 个｜主站 %d，备选池 %d" %
-         (rep["tvbox_sites"], rep["libretv_sources"], len(included), len(bench or [])),
+         "- 输出：TVBox 站点 **%d** 个｜主站 %d，备选池 %d" %
+         (rep["tvbox_sites"], len(included), len(bench or [])),
          "", "## 输出中的源", "",
          "| key | 名称 | type | 状态 | 首屏可播 | 总量 | 示例 |",
          "|---|---|---|---|---|---|---|"]
@@ -1689,12 +1572,6 @@ def write_report(out_dir, rows, kept, included, tvbox, libretv, elapsed,
         for r in dropped:
             L.append("| %s | `%s` | %s | %s |" %
                      (r["name"], r["api"], r.get("fail_streak", "-"), r["msg"]))
-    if dropped_from_libretv:
-        L += ["", "## LibreTV 未收录（类型不兼容）", "",
-              "| 名称 | 接口 | 原因 |", "|---|---|---|"]
-        for r in dropped_from_libretv:
-            L.append("| %s | `%s` | type=%s，LibreTV 只吃 type=1 |" %
-                     (r["name"], r["api"], r["type"]))
     with open(os.path.join(out_dir, "report.md"), "w", encoding="utf-8") as f:
         f.write("\n".join(L) + "\n")
     return rep
@@ -1758,8 +1635,6 @@ SETTING_DEFAULTS = {
     "live_lines_per": 5,     # 每个台输出几条线路（取质量最好的几条）
     "merge_room": 40,        # 单个配置接口一次最多并进多少条 CMS（多轮累积）
     "ext_default": 120,      # 默认档带多少个扩展站点（最终输出 = 这个数 + 采集站点数）
-    "ext_all": 120,          # 全能档带多少个扩展站点
-    "ltv_cms": 100,          # LibreTV 输出多少个 CMS 接口
     "embed_lives": 1,        # 把央视+卫视写进 tvbox.json 的 lives（客户端直播页直接可用）
     "update_mirror": "",     # 检查更新用的镜像/加速地址，留空只查官方 GHCR
     "base_url": "",          # 对外地址（域名/反代），优先于环境变量 BASE_URL
@@ -1852,8 +1727,7 @@ def _ov_match(ov, api, key=None):
     return bool(cands & set(ov or []))
 
 
-LASTGOOD_FILES = ("tvbox.json", "tvbox-direct.json", "all.json",
-                  "ltv.json", "report.json")
+LASTGOOD_FILES = ("tvbox.json", "tvbox-direct.json", "report.json")
 
 
 def save_lastgood(out_dir, data_dir, meta):
@@ -1879,7 +1753,7 @@ def load_lastgood(data_dir):
             with open(p, encoding="utf-8") as f:
                 docs[fn] = json.load(f)
         except Exception:
-            if fn in ("tvbox.json", "libretv.json"):
+            if fn == "tvbox.json":
                 return None
     if not docs.get("tvbox.json"):
         return None
@@ -2491,7 +2365,7 @@ def run_pipeline(seeds_path=None, out_dir=None, workers=3, timeout=20,
 
     proxy_base 非空时，TVBox 输出的 site.api 指向 <proxy_base>/cms/<key>（本服务的
     透明代理），用于修正「采集站不认 t= 参数导致分类空白」。LibreTV 输出保持直连。
-    返回 {"tvbox", "libretv", "report", "sources"}，供 CLI 与 server 共用。
+    返回 {"tvbox", "report", "sources"}，供 CLI 与 server 共用。
     """
     seeds_path = seeds_path or os.path.join(HERE, "sources.json")
     out_dir = out_dir or os.path.join(HERE, "out")
@@ -2499,15 +2373,6 @@ def run_pipeline(seeds_path=None, out_dir=None, workers=3, timeout=20,
     t0 = time.time()
     WARN_SINK["items"] = []
     TAG_SINK.clear()
-    # LibreTV 专用源里的 CMS 和 TVBox 的 type=1 完全通用，先并进源库再走正常流程
-    try:
-        _n_ltv = merge_libretv_seeds(
-            seeds_path, os.path.dirname(os.path.abspath(seeds_path)), log=log)
-        if _n_ltv:
-            log("  LibreTV 专用源：%d 个 CMS 并入源库（参与体检和所有输出档）" % _n_ltv)
-    except Exception as e:                              # noqa: BLE001
-        log("  并入 LibreTV 源失败：%s" % e)
-
     try:
         with open(seeds_path, encoding="utf-8") as _sf:
             seed_doc = json.load(_sf)
@@ -2705,28 +2570,11 @@ def run_pipeline(seeds_path=None, out_dir=None, workers=3, timeout=20,
                                      r.get("latency") or 999999))
     os.makedirs(out_dir, exist_ok=True)
     max_cat = int(os.environ.get("MAX_CATEGORIES") or stg.get("max_categories") or 12)
-    ltv = build_libretv(cfg_name, included,
-                        max_sources=int(stg.get("ltv_cms") or 100))          # LibreTV 只吃 CMS，直连上游
-
-    # LibreTV 专用源的 sources 已经在 merge_libretv_seeds 里进了源库，
-    # 这里只补 liveSources（直播列表不走站点体检那套）
-    try:
-        _lsrc, _llive = fetch_libretv_sources(data_dir, log=lambda m: None)
-        if _llive:
-            ltv["liveSources"] = (_llive + list(ltv.get("liveSources") or []))[:200]
-            log("  LibreTV 专用源：并入 %d 条直播" % len(_llive))
-    except Exception as e:                              # noqa: BLE001
-        log("  合并 LibreTV 直播源失败：%s" % e)
-    # 默认档给影视仓：实测它支持 type0/1 + jar + py，不支持 js
+    # 唯一输出档（2026-12-16 起默认档 = CMS + jar + js + py，原 /tvbox-all 并入）
     tvbox = build_shell_profile(cfg_name, included, {}, proxy_base,
-                                kinds=("jar", "py"), label="默认",
+                                kinds=("jar", "js", "py"), label="默认",
                                 include_pan=False, max_categories=max_cat)
     direct = build_tvbox(cfg_name, included, None, max_categories=max_cat)
-
-    # 全能档：jar + js + py（网盘类仍然不进来）
-    allp = build_shell_profile(cfg_name, included, {}, proxy_base,
-                               kinds=("jar", "js", "py"), label="全能",
-                               include_pan=False, max_categories=max_cat)
 
     # 有扩展资源池时补上真实站点；没有就保持纯 CMS
     full = None
@@ -2775,13 +2623,8 @@ def run_pipeline(seeds_path=None, out_dir=None, workers=3, timeout=20,
             kw_default["speed"] = _spd
             kw_default["max_sites"] = int(stg.get("ext_default") or 120)
             tvbox = build_shell_profile(cfg_name, alive, assets_doc, proxy_base,
-                                        kinds=("jar", "py"), label="默认",
+                                        kinds=("jar", "js", "py"), label="默认",
                                         include_pan=False, **kw_default)
-            kw_all = dict(kw_default)
-            kw_all["max_sites"] = int(stg.get("ext_all") or 120)
-            allp = build_shell_profile(cfg_name, alive, assets_doc, proxy_base,
-                                       kinds=("jar", "js", "py"), label="全能",
-                                       include_pan=False, **kw_all)
             full = tvbox                      # 兼容旧字段
             with open(asset_ok_path, "w", encoding="utf-8") as f:
                 json.dump(asset_ok, f, ensure_ascii=False, indent=1)
@@ -2796,7 +2639,7 @@ def run_pipeline(seeds_path=None, out_dir=None, workers=3, timeout=20,
     except Exception:
         _blocked_jars = set()
     if _blocked_jars:
-        for _doc in (tvbox, allp):
+        for _doc in (tvbox,):
             _keep = [x for x in (_doc.get("sites") or [])
                      if (x.get("jar") or "") not in _blocked_jars]
             if len(_keep) != len(_doc.get("sites") or []):
@@ -2804,7 +2647,7 @@ def run_pipeline(seeds_path=None, out_dir=None, workers=3, timeout=20,
                     % (len(_doc.get("sites") or []) - len(_keep)))
                 _doc["sites"] = _keep
     if int(stg.get("embed_lives", 1)):
-        for _doc in (tvbox, allp):
+        for _doc in (tvbox,):
             embed_lives(_doc, data_dir, lines_per=int(stg.get("live_lines_per") or 4))
     # 网盘（Alist）：做成一个普通 CMS 站点；排第几由 home_site 决定
     _asite = None
@@ -2822,7 +2665,7 @@ def run_pipeline(seeds_path=None, out_dir=None, workers=3, timeout=20,
     _suffix = str(stg.get("stamp_suffix") or "").strip()
 
     if _home == "douban":
-        for _doc in (tvbox, allp):
+        for _doc in (tvbox,):
             _jar = pick_douban_jar(_doc.get("sites") or [], log=log,
                                    cache_dir=data_dir)
             if not _jar:
@@ -2841,7 +2684,7 @@ def run_pipeline(seeds_path=None, out_dir=None, workers=3, timeout=20,
         # 首站是网盘时，名字跟着「时间后面的文字」走；没填就用「网盘」
         if _home == "alist":
             _asite["name"] = (_suffix if _suffix and _suffix != "豆瓣" else "网盘")
-        for _doc in (tvbox, direct, allp):
+        for _doc in (tvbox, direct):
             _sites = [x for x in (_doc.get("sites") or [])
                       if x.get("key") != _asite["key"]]
             if _home == "alist":
@@ -2857,7 +2700,7 @@ def run_pipeline(seeds_path=None, out_dir=None, workers=3, timeout=20,
 
     stamp = (time.strftime("%Y-%m-%d  %H:%M")
              if int(stg.get("stamp_name", 1)) else "")
-    for _doc in (tvbox, direct, allp):
+    for _doc in (tvbox, direct):
         stamp_first_site(_doc, stamp)
 
     # 异常兜底：这一轮产出的站点太少（上游集体抖动/配置写坏）就退回上一次成功的
@@ -2866,8 +2709,6 @@ def run_pipeline(seeds_path=None, out_dir=None, workers=3, timeout=20,
         back = restore_lastgood(data_dir, out_dir, log=log)
         if back:
             tvbox = back["tvbox.json"]
-            ltv = back.get("ltv.json") or ltv
-            allp = back.get("all.json") or allp
             direct = back.get("tvbox-direct.json") or direct
             rolled = True
             included = [{"key": s0.get("key"), "name": s0.get("name"),
@@ -2900,7 +2741,7 @@ def run_pipeline(seeds_path=None, out_dir=None, workers=3, timeout=20,
     custom = None
     if int(stg.get("custom_on") or 0):
         try:
-            custom = build_custom(allp, stg, data_dir, proxy_base or "")
+            custom = build_custom(tvbox, stg, data_dir, proxy_base or "")
             stamp = (time.strftime("%Y-%m-%d  %H:%M")
                      if int(stg.get("stamp_name", 1)) else "")
             stamp_first_site(custom, stamp)
@@ -2915,8 +2756,7 @@ def run_pipeline(seeds_path=None, out_dir=None, workers=3, timeout=20,
             custom = None
 
     # 全部处理完再落盘：配置 + LibreTV
-    _dump = [("tvbox.json", tvbox), ("tvbox-direct.json", direct),
-             ("all.json", allp), ("ltv.json", ltv)]
+    _dump = [("tvbox.json", tvbox), ("tvbox-direct.json", direct)]
     if custom is not None:
         _dump.append(("custom.json", custom))
     for fn, doc in _dump:
@@ -2928,7 +2768,7 @@ def run_pipeline(seeds_path=None, out_dir=None, workers=3, timeout=20,
         with open(os.path.join(out_dir, fn), "w", encoding="utf-8") as f:
             json.dump(doc, f, ensure_ascii=False, indent=1)
 
-    rep = write_report(out_dir, rows, kept, included, tvbox, ltv,
+    rep = write_report(out_dir, rows, kept, included, tvbox,
                        time.time() - t0, drop_after, bench=bench,
                        probed=probed_n, skipped=len(seeds) - probed_n)
     if rolled:
@@ -2947,8 +2787,6 @@ def run_pipeline(seeds_path=None, out_dir=None, workers=3, timeout=20,
     if full:
         rep["full_sites"] = len(full["sites"])
         rep["full_parses"] = len(full["parses"])
-    if allp:
-        rep["all_sites"] = len(allp["sites"])
     # 历史趋势：每轮一行，面板画折线、判断源在不在衰减
     try:
         hist_path = os.path.join(os.path.dirname(os.path.abspath(seeds_path)),
@@ -2972,8 +2810,8 @@ def run_pipeline(seeds_path=None, out_dir=None, workers=3, timeout=20,
 
     # 收尾：把长期失效的种子从 sources.json 里清掉，避免越攒越多
     prune_sources(seeds_path, state, prune_after=max(drop_after * 3, 10), log=log)
-    return {"tvbox": tvbox, "libretv": ltv, "report": rep,
-            "sources": included, "full": tvbox, "all": allp, "direct": direct,
+    return {"tvbox": tvbox, "report": rep,
+            "sources": included, "full": tvbox, "direct": direct,
             "custom": custom}
 
 
@@ -2997,11 +2835,6 @@ def main():
     print("  在线 %d / 暂留 %d / 摘除 %d / 种子 %d" %
           (rep["alive"], rep["grace"], rep["dead"], rep["seeds"]))
     print("  TVBox  → %d 个站点  %s" % (rep["tvbox_sites"], os.path.join(a.out, "tvbox.json")))
-    print("  LibreTV→ %d 个源    %s" % (rep["libretv_sources"], os.path.join(a.out, "libretv.json")))
-    if rep["libretv_skipped"]:
-        print("  LibreTV 跳过 %d 个非 type=1 源：%s" %
-              (len(rep["libretv_skipped"]),
-               ", ".join(x["name"] for x in rep["libretv_skipped"])))
     if rep["dropped"]:
         print("  摘除 %d 个失效源（详见 report.md）" % len(rep["dropped"]))
     print("  耗时 %.1fs" % rep["elapsed_sec"])

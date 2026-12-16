@@ -401,9 +401,8 @@ class TestReportInvariants(unittest.TestCase):
                 self._row("c", False), self._row("d", True)]
         kept = rows[:3]                     # 4 条体检 → 去重后 3
         tv = {"sites": [{"key": "k", "name": "n", "type": 1}]}
-        ltv = {"sources": []}
         d = tempfile.mkdtemp()
-        rep = A.write_report(d, rows, kept, kept, tv, ltv, 1.0, 3,
+        rep = A.write_report(d, rows, kept, kept, tv, 1.0, 3,
                              bench=[], probed=4, skipped=0)
         self.assertEqual(rep["seeds"], rep["probed"] + rep["queued"])
         self.assertEqual(rep["probed"], rep["merged"] + rep["deduped"])

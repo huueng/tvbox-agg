@@ -248,12 +248,9 @@ td.ops .mini{margin-right:2px}
   <h2>直播源（测活 + 测速，按台排名）</h2>
   <div class="mut" id="liveSum"></div>
   <div class="row" style="margin-top:8px">
-    <a class="btn" href="/cctv.m3u" target="_blank">直播主 cctv.m3u（央视+卫视）</a>
-    <a class="btn" href="/other.m3u" target="_blank">直播副 other.m3u（全量）</a>
+    <a class="btn" href="/cctv.m3u" target="_blank">直播 cctv.m3u（央视+卫视）</a>
     <button onclick="liveRefresh()">重新测速</button>
-    <button class="pri" data-live-btn onclick="liveRun('both', this)">立即大聚合+小聚合</button>
-    <button data-live-btn onclick="liveRun('big', this)">大聚合</button>
-    <button data-live-btn onclick="liveRun('small', this)">小聚合</button>
+    <button class="pri" data-live-btn onclick="liveRun('both', this)">立即直播聚合</button>
     <button data-live-btn onclick="liveRun('screen', this)">备选初筛</button>
   </div>
   <div style="margin-top:10px"><table id="lives"></table></div>
@@ -363,8 +360,6 @@ td.ops .mini{margin-right:2px}
       <option value="name">按名称</option>
     </select></div>
     <div class="si"><span>默认档扩展站点数</span><input id="s_ext_default" type="number" min="0" max="600"></div>
-    <div class="si"><span>全能档扩展站点数</span><input id="s_ext_all" type="number" min="0" max="600"></div>
-    <div class="si"><span>LibreTV 输出 CMS 数</span><input id="s_ltv_cms" type="number" min="0" max="500"></div>
     <div class="si"><span title="点播聚合时，把当时已测好的央视+卫视线路写进配置的 lives；直播还没跑过就写入空">输出里带直播（1开/0关）</span><input id="s_embed_lives" type="number" min="0" max="1"></div>
   </div>
 
@@ -470,7 +465,7 @@ td.ops .mini{margin-right:2px}
     <div class="si"><span>网盘站点数量</span><input id="s_custom_pan" type="number" min="0" max="5"></div>
   </div>
   <div class="mut" style="font-size:11px;margin-top:6px">
-    和现有地址冲突的名字不能用（tvbox / libretv / status 等）。改完跑一轮聚合才生效。
+    和现有地址冲突的名字不能用（tvbox / cctv.m3u / status 等）。改完跑一轮聚合才生效。
   </div>
 
   <div class="mut" id="rulesInfo" style="margin-top:12px;font-size:11px"></div>
@@ -546,7 +541,7 @@ td.ops .mini{margin-right:2px}
     <section data-panel="ops"><div class="card">
   <h2>调用统计</h2>
   <div class="mut" style="margin-bottom:8px">
-    只统计<b>接口 json 的拉取次数</b>（/tvbox /tvbox-all /libretv /cctv.m3u /other.m3u）。
+    只统计<b>接口 json 的拉取次数</b>（/tvbox /cctv.m3u / 自定义档）。
     次数高说明这个地址真在被用；「唯一 IP」突然变多说明地址可能被传出去了。
   </div>
   <div class="mut" id="accSum" style="margin-bottom:8px"></div>
@@ -669,8 +664,7 @@ function renderInner(o){
     (o.running ? '<span class="warn">聚合中…</span>' : '空闲') +
     (o.error ? ' ｜ <span class="bad">上次出错：' + esc(o.error) + '</span>' : '') +
     '<br><b>直播</b>：' + liveTxt +
-    ' ｜ 小聚合 ' + esc(lvst.last_small || '从未') +
-    ' ｜ 大聚合 ' + esc(lvst.last_big || '从未') + _allTxt;
+    ' ｜ 上次 ' + esc(lvst.last_big || lvst.last_small || '从未') + _allTxt;
 
   // 没设密码 = 任何人都能打开这个面板（含公网）
   const pwBar = document.getElementById('pwBar');
@@ -700,7 +694,7 @@ function renderInner(o){
   const cDedup = c => c.deduped ?? Math.max(0, cProbed(c) - cMerged(c));
 
   const st = o.settings || {};
-  for(const k of ['active_max','merge_room','probe_budget','max_seeds','max_categories','embed_lives','stamp_name','douban_first','stamp_suffix','ext_default','ext_all','ltv_cms','bench_latency','bench_every','config_days','config_max_fail','auto_floor','max_configs','auto_promote','zero_bench','max_per_asset','live_max_test','live_active_n','live_drop_seg_bad','live_tomb_days','live_tomb_max_fail','bench_days','live_auto_promote','live_big_days','live_small_days','live_bench_days','speed_hours','interval_hours','live_lines_per','interval_mode','daily_at','update_mirror','home_site','alist_site','block_tags','custom_path','custom_name','custom_home','custom_on','custom_cms','custom_jar','custom_py','custom_js','custom_pan'])
+  for(const k of ['active_max','merge_room','probe_budget','max_seeds','max_categories','embed_lives','stamp_name','douban_first','stamp_suffix','ext_default','bench_latency','bench_every','config_days','config_max_fail','auto_floor','max_configs','auto_promote','zero_bench','max_per_asset','live_max_test','live_active_n','live_drop_seg_bad','live_tomb_days','live_tomb_max_fail','bench_days','live_auto_promote','live_big_days','live_small_days','live_bench_days','speed_hours','interval_hours','live_lines_per','interval_mode','daily_at','update_mirror','home_site','alist_site','block_tags','custom_path','custom_name','custom_home','custom_on','custom_cms','custom_jar','custom_py','custom_js','custom_pan'])
     if(document.getElementById('s_' + k)) document.getElementById('s_' + k).value = st[k] ?? '';
   document.getElementById('daysHint').textContent = st.config_days || 5;
 
@@ -732,8 +726,7 @@ function renderInner(o){
     `<tr><td><b>直播源</b></td><td class="num"><b>${(o.lives || {}).total || 0}</b></td>` +
     `<td class="mut">地址数，展开成频道后按台测活排名</td></tr>` +
     `<tr><td><b>输出</b></td><td class="num"><b>${(p.tvbox || {}).total || 0}</b></td>` +
-    `<td class="mut">默认档 ${(p.tvbox || {}).total || 0} 站（CMS ${(p.tvbox || {}).cms || 0} + 扩展 ${(p.tvbox || {}).ext || 0}）` +
-    ` ｜ 全能档 ${(p.all || {}).total || 0} 站 ｜ LibreTV ${(p.ltv || {}).sources || 0} 源</td></tr>`;
+    `<td class="mut">/tvbox 共 ${(p.tvbox || {}).total || 0} 站（CMS ${(p.tvbox || {}).cms || 0} + 扩展 ${(p.tvbox || {}).ext || 0}）</td></tr>`;
 
   const rs = o.reasons || {counts: {}};
   const mrs = o.mirrors || [];
@@ -779,15 +772,12 @@ function renderInner(o){
   loadGate();
   const cp = (o.settings && o.settings.custom_path) ? ('/' + o.settings.custom_path) : '/custom';
   const eps = [
-    ['/tvbox', '默认档：CMS + jar + py（影视仓填这个）'],
-    ['/tvbox-all', '全能档：CMS + jar + js + py'],
-    ['/libretv', '纯 CMS 列表（LibreTV 填这个）'],
-    ['/cctv.m3u', '直播主：央视 + 卫视'],
-    ['/other.m3u', '直播副：央视 + 卫视 + 港澳台 + 地方台'],
+    ['/tvbox', '唯一点播档：CMS + jar + js + py（客户端填这个）'],
+    ['/cctv.m3u', '直播：只央视 + 卫视'],
     ['/status', '本管理页'],
     ['/report.md', '体检报告（人看）'],
   ];
-  if(o.settings && String(o.settings.custom_on) === '1') eps.splice(4, 0, [cp, '自定义档：自己挑的站点组合']);
+  if(o.settings && String(o.settings.custom_on) === '1') eps.splice(2, 0, [cp, '自定义档：自己挑的站点组合']);
   document.getElementById('endpoints').innerHTML =
     '<tr><th>地址</th><th>用途</th></tr>' +
     eps.map(([u, d]) => `<tr><td><a href="${u}" target="_blank"><code>${u}</code></a></td>` +
@@ -823,7 +813,7 @@ function renderInner(o){
     const hasLive = (s0.lives || 0) > 0;
     const _tags = (o.tag_map || {})[x.key] || x.tags || [];
     const kindTag = _tags.map(function(t){ return `<span class="tag">${esc(t)}</span>`; }).join('') +
-      (x.kind === 'libretv' ? '<span class="tag">LibreTV</span>' : '') +
+
       (((s0.cms || 0) + (s0.jar || 0) + (s0.js || 0) + (s0.py || 0)) > 0
         ? '<span class="tag blue">点播</span>' : '') +
       (hasLive ? `<span class="tag">直播${s0.lives}</span>` : '') +
@@ -1149,20 +1139,16 @@ async function addConfig(btn){
     const r = await api('/api/config/add', {url, name});
     if(r.error){ box.innerHTML = '<span class="bad">失败：' + esc(r.error) + '</span>'; return; }
     const lv = (r.as_lives || []).length;
-    const lt = (r.added || []).filter(x => x.kind === 'libretv').length;
     if(lv){
       box.innerHTML = '<span class="ok">✓ 已作为直播源加入</span>' +
         '（识别为 m3u / txt 列表，不进配置接口，会出现在「直播源」里）。';
-    }else if(lt){
-      box.innerHTML = '<span class="ok">✓ 已加入（LibreTV 专用源）</span>' +
-        '，会并进 <code>/libretv</code> 输出的 sources 里，不参与 TVBox 站点解析。';
     }else{
       box.innerHTML = '<span class="ok">✓ 已加入源库</span>' +
         '，后台正在解析（几分钟后看「采集站点」的数字）。' +
         '<br>解析完点「立即重新聚合」让它们上线。';
     }
     document.getElementById('cfgUrl').value = '';
-    toast(lv ? '已作为直播源加入' : (lt ? '已加入 LibreTV 专用源' : '配置源已加入'));
+    toast(lv ? '已作为直播源加入' : '配置源已加入');
   }catch(e){ box.innerHTML = '<span class="bad">出错：' + e + '</span>'; }
   finally{ done(); loadAll(); }
 }
@@ -1213,9 +1199,7 @@ async function addBatch(btn){
     }
     let msg = `<span class="ok">✓ 已加入 ${r.added.length} 个</span>，后台开始解析（几分钟）。`;
     const lvN = (r.as_lives || []).length;
-    const ltN = (r.added || []).filter(x => x.kind === 'libretv').length;
     if(lvN) msg += `<br><span class="warn">其中 ${lvN} 个识别为直播列表，已加到「直播源」</span>`;
-    if(ltN) msg += `<br><span class="warn">其中 ${ltN} 个是 LibreTV 专用源，只并进 /libretv</span>`;
     if(r.truncated) msg += `<br><span class="warn">超出上限 ${r.limit} 个，忽略了后面 ${r.truncated} 个。</span>`;
     if(r.skipped && r.skipped.length){
       msg += `<br>跳过 ${r.skipped.length} 个：` +
@@ -1800,7 +1784,7 @@ async function saveSettings(){
     const el2 = document.getElementById('s_' + k);
     if(el2) body[k] = (el2.value || '').trim();
   }
-  for(const k of ['active_max','merge_room','probe_budget','max_seeds','max_categories','embed_lives','stamp_name','douban_first','stamp_suffix','ext_default','ext_all','ltv_cms','bench_latency','bench_every','config_days','config_max_fail','auto_floor','max_configs','auto_promote','zero_bench','max_per_asset','live_max_test','live_active_n','live_drop_seg_bad','live_tomb_days','live_tomb_max_fail','bench_days','live_auto_promote','live_big_days','live_small_days','live_bench_days','speed_hours','interval_hours','live_lines_per','alist_site','custom_on','custom_cms','custom_jar','custom_py','custom_js','custom_pan']){
+  for(const k of ['active_max','merge_room','probe_budget','max_seeds','max_categories','embed_lives','stamp_name','douban_first','stamp_suffix','ext_default','bench_latency','bench_every','config_days','config_max_fail','auto_floor','max_configs','auto_promote','zero_bench','max_per_asset','live_max_test','live_active_n','live_drop_seg_bad','live_tomb_days','live_tomb_max_fail','bench_days','live_auto_promote','live_big_days','live_small_days','live_bench_days','speed_hours','interval_hours','live_lines_per','alist_site','custom_on','custom_cms','custom_jar','custom_py','custom_js','custom_pan']){
     const v = parseInt(document.getElementById('s_' + k).value, 10);
     if(!isNaN(v)) body[k] = v;
   }

@@ -3,9 +3,9 @@
 # 源码可见 · 非开源：禁止商业使用与二次分发，详见仓库根目录 LICENSE。
 """直播源：解析、测活、测速、按台排名，输出 m3u / TVBox lives
 
-只做「直播源」这一层，不碰点播聚合。两个产出：
-  /cctv.m3u    央视 + 卫视，每台多条线路按（清晰度, 延迟）排序
-  /other.m3u   全量：央视 + 卫视 + 港澳台 + 地方台
+只做「直播源」这一层，不碰点播聚合。唯一产出：
+  /cctv.m3u    只央视 + 卫视，每台多条线路按（清晰度, 延迟）排序
+（2026-12-16：/other.m3u 移除，港澳台/地方台不测也不输出）
 """
 
 import concurrent.futures as cf
@@ -869,17 +869,13 @@ def _test_channels(channels, data_dir, workers=12, timeout=7, max_test=1500,
         key = norm_channel(c.get("name")) or c.get("name") or ""
         groups.setdefault(key, []).append(c)
 
-    keep = {k: v for k, v in groups.items()
-            if is_cctv(k) or is_sat(k) or is_hmt(k) or is_local(k)}
+    # 2026-12-16 精简：只做央视 + 卫视，港澳台/地方台/其他不再入选（也省测速时间）
+    keep = {k: v for k, v in groups.items() if is_cctv(k) or is_sat(k)}
 
     def quota_for(k):
         if is_cctv(k):
             return 10
-        if is_sat(k):
-            return 8
-        if is_hmt(k):
-            return 6
-        return 2
+        return 8
 
     def pick(arr, n):
         """同台候选按主机分散，优先挑没测过的"""
@@ -904,7 +900,7 @@ def _test_channels(channels, data_dir, workers=12, timeout=7, max_test=1500,
         return out or arr[:n]
 
     def prio(k):
-        return 0 if is_cctv(k) else (1 if is_sat(k) else 2)
+        return 0 if is_cctv(k) else 1
 
     picked = []
     for k, arr in sorted(keep.items(), key=lambda kv: prio(kv[0])):
@@ -973,7 +969,7 @@ def _test_channels(channels, data_dir, workers=12, timeout=7, max_test=1500,
         if not rec.get("ok") or (rec.get("ts") or 0) < fresh:
             continue
         k = norm_channel(rec.get("name")) or rec.get("name") or ""
-        if not (is_cctv(k) or is_sat(k) or is_hmt(k) or is_local(k)):
+        if not (is_cctv(k) or is_sat(k)):
             continue
         _h = rec.get("height") or 0
         if rec.get("h_src") == "bps":          # 用当前阈值重算，避免旧缓存留错
@@ -1029,7 +1025,7 @@ def rebuild_from_cache(data_dir, log=print):
         if not rec.get("ok") or (rec.get("ts") or 0) < fresh:
             continue
         k = norm_channel(rec.get("name")) or rec.get("name") or ""
-        if not (is_cctv(k) or is_sat(k) or is_hmt(k) or is_local(k)):
+        if not (is_cctv(k) or is_sat(k)):
             continue
         _h = rec.get("height") or 0
         if rec.get("h_src") == "bps":          # 用当前阈值重算，避免旧缓存留错
@@ -1166,7 +1162,7 @@ def to_m3u(doc, group_filter=None, lines_per=4, drop_bad=True,
     if group_filter in (None, "main"):
         _cctv4, _cctv6 = split_v6(doc.get("cctv") or {})
         _sat = dict(doc.get("sat") or {})
-        _sat.update(doc.get("hmt") or {})       # 港澳台能测通就并进卫视
+        # 2026-12-16：港澳台不再并进卫视（只出央视+卫视）
         _sat4, _sat6 = split_v6(_sat)
         groups.append(("央视", _cctv4, "cctv"))
         groups.append(("卫视", _sat4, "sat"))
