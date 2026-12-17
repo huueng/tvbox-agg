@@ -38,7 +38,7 @@ import sys
 import state as ST
 
 # 版本号：发版时只改这里（面板、HTTP 头、更新检查都读它）
-VERSION = "0.9.36"
+VERSION = "0.9.37"
 REGISTRY = "ghcr.io"
 IMAGE_REPO = "huueng/tvbox-agg"
 import threading
@@ -200,22 +200,40 @@ def run_async(delay=0):
 def _next_run_ts(stg, last_ts):
     """下一次该什么时候跑
 
-    两种模式：daily = 每天固定点（如 03:30）；hours = 每 N 小时。
+    三种模式：daily = 每天固定点（如 03:30）；hours = 每 N 小时；
+    days = 每 N 天固定点（N 取 interval_days，时间取 daily_at；从上次跑的时刻起算 N 天）。
     设置改了下一次循环就生效，不用重启。
     """
     now = time.time()
     mode = (stg.get("interval_mode") or "hours").lower()
-    if mode == "daily":
+
+    def _hm():
         raw = str(stg.get("daily_at") or "03:30")
         try:
             hh, mm = [int(x) for x in raw.split(":")[:2]]
         except Exception:
             hh, mm = 3, 30
-        lt = time.localtime(now)
+        return max(0, min(23, hh)), max(0, min(59, mm))
+
+    if mode in ("daily", "days"):
+        hh, mm = _hm()
+        if mode == "daily":
+            base = now
+        else:
+            raw_d = stg.get("interval_days")
+            days = float(2 if raw_d in (None, "") else raw_d)
+            if days <= 0:
+                return 0                  # 0 = 不自动跑
+            base = float(last_ts or now) + days * 86400
+            if base < now - 86400:
+                base = now                # 很久没跑了（比如关了几天）→ 按现在之后最近的时刻
+        lt = time.localtime(base)
         target = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, hh, mm, 0, 0, 0, -1))
-        if target <= now:
+        floor_ts = max(now, base) if mode == "days" else now
+        while target <= floor_ts:
             target += 86400
         return target
+
     raw = stg.get("interval_hours")
     hours = float(6 if raw in (None, "") else raw)
     if hours <= 0:
@@ -241,9 +259,12 @@ def scheduler():
                 continue               # 关掉了自动聚合
         if time.time() >= nxt:
             mode = (stg.get("interval_mode") or "hours").lower()
-            log("定时聚合触发（%s）" % ("每天 " + str(stg.get("daily_at") or "03:30")
-                                    if mode == "daily"
-                                    else "每 %s 小时" % (stg.get("interval_hours") or 6)))
+            log("定时聚合触发（%s）" % (
+                "每天 " + str(stg.get("daily_at") or "03:30") if mode == "daily"
+                else ("每 %s 天 %s" % (stg.get("interval_days") or 2,
+                                       stg.get("daily_at") or "03:30")
+                      if mode == "days"
+                      else "每 %s 小时" % (stg.get("interval_hours") or 6))))
             ok = run_once()
             last = time.time()
             nxt = _next_run_ts(stg, last)

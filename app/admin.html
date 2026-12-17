@@ -56,6 +56,8 @@ input,textarea,select{font:inherit;padding:6px 10px;border:1px solid #d7dde8;bor
 input:focus,textarea:focus,select:focus{outline:none;border-color:var(--pri);
   box-shadow:0 0 0 3px var(--ring)}
 input[type=number]{width:96px}
+input[type=checkbox]{width:15px;height:15px;padding:0;margin:0;accent-color:var(--pri);flex:0 0 auto}
+.keepType:checked + span{color:var(--pri);font-weight:600}
 table{width:100%;border-collapse:collapse;font-size:13px}
 th,td{text-align:left;padding:8px 8px;border-bottom:1px solid var(--line2);vertical-align:top}
 th{color:#475569;font-weight:600;font-size:11.5px;letter-spacing:.02em;white-space:nowrap}
@@ -370,11 +372,13 @@ td.name:hover code{color:var(--pri)}
   </div>
   <h3 class="setgrp">点播聚合计划</h3>
   <div class="setv">
-    <div class="si"><span>聚合周期</span><select id="s_interval_mode" style="width:130px">
+    <div class="si"><span>聚合周期</span><select id="s_interval_mode" style="width:150px">
       <option value="daily">每天某个时间</option>
+      <option value="days">每 N 天（指定时刻）</option>
       <option value="hours">每 N 小时</option>
     </select></div>
-    <div class="si"><span>每天几点聚合</span><input id="s_daily_at" type="text" placeholder="03:30" style="width:100px"></div>
+    <div class="si"><span>几点聚合（每天/每 N 天 模式）</span><input id="s_daily_at" type="text" placeholder="03:30" style="width:100px"></div>
+    <div class="si"><span>每几天聚合（1~30）</span><input id="s_interval_days" type="number" min="1" max="30"></div>
     <div class="si"><span>每几小时聚合(0=关闭)</span><input id="s_interval_hours" type="number" min="0" max="168"></div>
   </div>
 
@@ -722,14 +726,21 @@ function renderInner(o){
   const cDedup = c => c.deduped ?? Math.max(0, cProbed(c) - cMerged(c));
 
   const st = o.settings || {};
-  for(const k of ['active_max','merge_room','max_categories','embed_lives','stamp_name','stamp_suffix','ext_default','bench_latency','bench_every','config_days','max_configs','max_per_asset','live_active_n','live_big_days','live_small_days','speed_hours','interval_hours','live_lines_per','interval_mode','daily_at','update_mirror','home_site','custom_path','custom_name','custom_home','custom_on','custom_cms','custom_jar','custom_py','custom_js','custom_pan','bench_days'])
+  for(const k of ['active_max','merge_room','max_categories','embed_lives','stamp_name','stamp_suffix','ext_default','bench_latency','bench_every','config_days','max_configs','max_per_asset','live_active_n','live_big_days','live_small_days','speed_hours','interval_hours','interval_days','live_lines_per','interval_mode','daily_at','sort_mode','base_url','update_mirror','home_site','custom_path','custom_name','custom_home','custom_on','custom_cms','custom_jar','custom_py','custom_js','custom_pan','bench_days'])
     if(document.getElementById('s_' + k)) document.getElementById('s_' + k).value = st[k] ?? '';
   const ktb = document.getElementById('keepTypesBox');
-  if(ktb && (o.type_defs || []).length){
-    const kts = new Set(String(st.keep_types || '').split(',').map(x => x.trim()).filter(Boolean));
-    ktb.innerHTML = o.type_defs.map(([id, label]) =>
-      `<label style="font-size:11px;white-space:nowrap;display:inline-flex;align-items:center;gap:3px">` +
-      `<input type="checkbox" class="keepType" value="${id}"${kts.has(id) ? ' checked' : ''}> ${esc(label)}</label>`).join('');
+  const TYPE_FALLBACK = [['movie','电影'],['series','剧集'],['variety','综艺'],['anime','动漫'],
+    ['doc','纪录片'],['short','短剧'],['sports','体育'],['uhd','4K/蓝光'],
+    ['music','音乐'],['audiobook','听书'],['opera','戏曲'],['radio','电台'],
+    ['collection','平台合集'],['pan','网盘'],['magnet','磁力下载'],['ai','AI'],
+    ['tool','工具/占位'],['unknown','未分类']];
+  if(ktb){
+    const tdefs = (o.type_defs && o.type_defs.length) ? o.type_defs : TYPE_FALLBACK;
+    const kts = new Set(String(st.keep_types || 'movie,series,variety,anime,doc,short,sports,uhd,unknown')
+                        .split(',').map(x => x.trim()).filter(Boolean));
+    ktb.innerHTML = tdefs.map(([id, label]) =>
+      `<label style="font-size:11.5px;white-space:nowrap;display:inline-flex;align-items:center;gap:4px;cursor:pointer">` +
+      `<input type="checkbox" class="keepType" value="${id}"${kts.has(id) ? ' checked' : ''}><span>${esc(label)}</span></label>`).join('');
   }
   document.getElementById('daysHint').textContent = st.config_days || 5;
 
@@ -1846,7 +1857,7 @@ async function saveSettings(){
     const el2 = document.getElementById('s_' + k);
     if(el2) body[k] = (el2.value || '').trim();
   }
-  for(const k of ['active_max','merge_room','max_categories','embed_lives','stamp_name','ext_default','bench_latency','bench_every','config_days','max_configs','max_per_asset','live_active_n','live_big_days','live_small_days','speed_hours','interval_hours','live_lines_per','custom_on','custom_cms','custom_jar','custom_py','custom_js','custom_pan','bench_days']){
+  for(const k of ['active_max','merge_room','max_categories','embed_lives','stamp_name','ext_default','bench_latency','bench_every','config_days','max_configs','max_per_asset','live_active_n','live_big_days','live_small_days','speed_hours','interval_hours','interval_days','live_lines_per','custom_on','custom_cms','custom_jar','custom_py','custom_js','custom_pan','bench_days']){
     const v = parseInt(document.getElementById('s_' + k).value, 10);
     if(!isNaN(v)) body[k] = v;
   }
@@ -1860,7 +1871,9 @@ async function saveSettings(){
   const sv = r.settings || {};
   const mode = sv.interval_mode === 'daily'
     ? `每天 ${sv.daily_at || '03:30'} 聚合`
-    : (Number(sv.interval_hours) > 0 ? `每 ${sv.interval_hours} 小时聚合` : '已关闭自动聚合');
+    : (sv.interval_mode === 'days'
+        ? `每 ${sv.interval_days || 2} 天 ${sv.daily_at || '03:30'} 聚合`
+        : (Number(sv.interval_hours) > 0 ? `每 ${sv.interval_hours} 小时聚合` : '已关闭自动聚合'));
   const now = new Date().toLocaleTimeString('zh-CN', {hour12:false});
   const msg = `已保存 ${now} ｜ 自动聚合：${mode}`;
   const el3 = document.getElementById('saveTip');

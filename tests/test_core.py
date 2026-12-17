@@ -305,6 +305,23 @@ class TestScheduler(unittest.TestCase):
         self.assertEqual(A_next_run({"interval_mode": "hours",
                                      "interval_hours": 0}, time.time()), 0)
 
+    def test_days_mode(self):
+        import time
+        now = time.time()
+        last = now - 3600
+        nxt = A_next_run({"interval_mode": "days", "interval_days": 2,
+                          "daily_at": "03:30"}, last)
+        self.assertGreater(nxt, now)
+        lt = time.localtime(nxt)
+        self.assertEqual((lt.tm_hour, lt.tm_min), (3, 30))
+        self.assertGreaterEqual(nxt, last + 2 * 86400)
+        self.assertLess(nxt, last + 3 * 86400 + 60)
+
+    def test_days_zero_disables(self):
+        import time
+        self.assertEqual(A_next_run({"interval_mode": "days",
+                                     "interval_days": 0}, time.time()), 0)
+
 
 class TestSiteReason(unittest.TestCase):
     """一期：配置层三类判定（对齐 ElderTV SiteFilter）"""
@@ -890,6 +907,12 @@ class TestSiteType(unittest.TestCase):
                  "天天影视": "unknown"}
         for name, want in cases.items():
             self.assertEqual(S.classify(name), want, name)
+
+    def test_store_wallpaper_is_tool(self):
+        import sitetype as S
+        for n in ("壁纸|商店", "应用|商店", "| 商店 | 更新"):
+            self.assertEqual(S.classify(n), "tool", n)
+        self.assertNotIn("tool", S.parse_keep(""))
 
     def test_override_wins(self):
         import sitetype as S
