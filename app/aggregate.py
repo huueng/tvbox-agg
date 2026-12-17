@@ -882,11 +882,19 @@ def build_custom(base_doc, stg, data_dir, proxy_base=""):
     elif home == "alist" and pan:
         out["sites"] = [dict(pan[0])] + [x for x in picks
                                          if site_kind(x) != "pan"]
+    elif home == "douban":
+        # 默认档没选豆瓣时，自定义档也能自己带豆瓣首站（独立，不依赖默认档）
+        _jar = pick_douban_jar(picks, log=lambda *a: None, cache_dir=data_dir)
+        if _jar:
+            out["sites"] = [dict(DOUBAN_SITE, name="豆瓣")] + picks
+            out["spider"] = _jar
+        else:
+            out["sites"] = picks
     else:
         out["sites"] = picks
 
     # 豆瓣要靠配置级 spider 才能加载
-    if home == "douban" and base_doc.get("spider"):
+    if home == "douban" and base_doc.get("spider") and "spider" not in out:
         out["spider"] = base_doc["spider"]
     return out
 
@@ -1658,7 +1666,6 @@ SETTING_DEFAULTS = {
     "sort_mode": "kind",      # 输出顺序：kind=按资源类型(默认) / latency=按响应时间 / name=按名称
     "keep_types": sitetype.DEFAULT_KEEP,   # 输出哪些站点类型（逗号分隔，定义见 sitetype.TYPES）
     # 自定义档：自己挑类型和数量，输出到独立地址
-    "alist_site": 0,
     "custom_on": 0,
     "custom_path": "custom",
     "custom_name": "自用",
@@ -2690,17 +2697,10 @@ def run_pipeline(seeds_path=None, out_dir=None, workers=3, timeout=20,
     if int(stg.get("embed_lives", 1)):
         for _doc in (tvbox,):
             embed_lives(_doc, data_dir, proxy_base or "")
-    # 网盘（Alist）：做成一个普通 CMS 站点；排第几由 home_site 决定
-    _asite = None
-    try:
-        import alist as _AL
-        _asite = _AL.site_entry(data_dir, proxy_base or "")
-    except Exception as e:                              # noqa: BLE001
-        log("  跳过网盘站点：%s" % e)
-    if _asite:
-        _asite = {k: v for k, v in _asite.items() if not str(k).startswith("_")}
-
+    # 网盘（Alist）2026-12-17 起只属于「自定义档」（build_custom 内部自己建），默认档不插网盘
     _home = str(stg.get("home_site") or "none").strip()
+    if _home not in ("douban", "none"):
+        _home = "none"                 # 老的 home_site=alist 降级为 none
     _suffix = str(stg.get("stamp_suffix") or "").strip()
 
     if _home == "douban":
@@ -2714,28 +2714,6 @@ def run_pipeline(seeds_path=None, out_dir=None, workers=3, timeout=20,
             _doc["spider"] = _jar
             if insert_douban(_doc, _suffix or "豆瓣"):
                 log("  首个站点：内置豆瓣（spider=%s）" % _jar[-34:])
-    # 网盘站点要不要输出：独立开关，只有「首站选网盘」时才强制输出
-    _want_pan = int(stg.get("alist_site") or 0) or (_home == "alist")
-    if _asite and not _want_pan:
-        _asite = None
-
-    if _asite:
-        # 首站是网盘时，名字跟着「时间后面的文字」走；没填就用「网盘」
-        if _home == "alist":
-            _asite["name"] = (_suffix if _suffix and _suffix != "豆瓣" else "网盘")
-        for _doc in (tvbox, direct):
-            _sites = [x for x in (_doc.get("sites") or [])
-                      if x.get("key") != _asite["key"]]
-            if _home == "alist":
-                _sites.insert(0, dict(_asite))
-            elif _home == "douban":
-                pos = 1 if _sites and _sites[0].get("key") == "douban" else 0
-                _sites.insert(pos, dict(_asite))
-            else:
-                _sites.append(dict(_asite))
-            _doc["sites"] = _sites
-        log("  网盘站点：%s" % ({"alist": "作为首站", "douban": "排在豆瓣之后"}
-                              .get(_home, "排在最后")))
 
     stamp = (time.strftime("%Y-%m-%d  %H:%M")
              if int(stg.get("stamp_name", 1)) else "")

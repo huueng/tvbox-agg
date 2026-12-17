@@ -189,7 +189,8 @@ class TestSettings(unittest.TestCase):
                   "config_max_fail", "auto_promote", "zero_bench",
                   "drop_bench_sites", "douban_first", "block_tags",
                   "live_max_test", "live_tomb_days", "live_tomb_max_fail",
-                  "live_drop_seg_bad", "live_auto_promote", "live_bench_days"):
+                  "live_drop_seg_bad", "live_auto_promote", "live_bench_days",
+                  "alist_site"):   # 2026-12-17：网盘只属于自定义档，alist_site 删
             self.assertNotIn(k, s)
 
 
@@ -915,6 +916,45 @@ class TestSiteType(unittest.TestCase):
         names = [x["name"] for x in doc["sites"]]
         self.assertIn("测试电影", names)
         self.assertNotIn("测试音乐站", names)
+
+
+
+class TestCustom(unittest.TestCase):
+    """自定义档：独立挑站点数量；网盘只属于自定义档"""
+
+    def _base(self):
+        return {"name": "base", "sites": [
+            {"key": "c1", "name": "C1", "type": 1, "api": "http://x/c1"},
+            {"key": "c2", "name": "C2", "type": 1, "api": "http://x/c2"},
+            {"key": "j1", "name": "J1", "type": 3, "api": "csp_a", "jar": "http://a.jar"},
+            {"key": "p1", "name": "P1", "type": 3, "api": "csp_p", "ext": "x.py"},
+            {"key": "s1", "name": "S1", "type": 3, "api": "csp_s", "ext": "x.js"},
+        ]}
+
+    def test_custom_picks_by_kind(self):
+        import tempfile
+        out = A.build_custom(self._base(), {
+            "custom_name": "T", "custom_cms": 1, "custom_jar": 1, "custom_py": 1,
+            "custom_js": 1, "custom_pan": 0, "custom_home": "none"}, tempfile.mkdtemp())
+        self.assertEqual(out["name"], "T")
+        kinds = [A.site_kind(x) for x in out["sites"]]
+        self.assertEqual(kinds.count("cms"), 1)
+        self.assertEqual(kinds.count("jar"), 1)
+        self.assertEqual(kinds.count("py"), 1)
+        self.assertEqual(kinds.count("js"), 1)
+
+    def test_no_alist_site_in_defaults(self):
+        s = A.load_settings(os.path.join(tempfile.mkdtemp(), "none.json"))
+        self.assertNotIn("alist_site", s)
+
+    def test_pan_only_when_enabled_in_custom(self):
+        # 没开 alist 配置 → 即便 custom_pan=1 也不会硬塞网盘站点（site_entry 返回 None）
+        import tempfile
+        out = A.build_custom(self._base(), {
+            "custom_name": "T", "custom_cms": 1, "custom_jar": 0, "custom_py": 0,
+            "custom_js": 0, "custom_pan": 1, "custom_home": "none"},
+            tempfile.mkdtemp())
+        self.assertEqual([A.site_kind(x) for x in out["sites"]], ["cms"])
 
 
 if __name__ == "__main__":

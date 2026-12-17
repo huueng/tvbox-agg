@@ -409,19 +409,50 @@ td.ops .mini{margin-right:2px}
     </div>
   </details>
 
-  <h3 class="setgrp">首页和网盘（Alist / OpenList）</h3>
+  <h3 class="setgrp">首页</h3>
   <div class="mut" style="font-size:11px;margin-bottom:8px">
-    首站只能有一个：豆瓣、网盘，或者都不用。网盘的令牌只存在容器里，不会写进导出的备份文件。
+    默认档 <code>/tvbox</code> 的首站：豆瓣或都不用（豆瓣只有影视墙没有搜索，海报好看）。
+    网盘（Alist）已改为「自定义档独有」，默认档不含网盘，见下方自定义档区。
   </div>
   <div class="setv">
-    <div class="si"><span>输出网盘站点(1开/0关)</span><input id="s_alist_site" type="number" min="0" max="1"></div>
     <div class="si"><span>首站</span><select id="s_home_site" style="width:170px">
       <option value="douban">豆瓣（影视墙，海报好看）</option>
-      <option value="alist">网盘（自己的片子放第一）</option>
       <option value="none">都不用，按资源类型排</option>
     </select></div>
     <div class="si"><span>首站名后面加聚合时间(1开/0关)</span><input id="s_stamp_name" type="number" min="0" max="1"></div>
-    <div class="si"><span>首站的名字</span><input id="s_stamp_suffix" type="text" style="width:130px" placeholder="豆瓣 / 网盘"></div>
+    <div class="si"><span>首站的名字</span><input id="s_stamp_suffix" type="text" style="width:130px" placeholder="豆瓣"></div>
+  </div>
+
+  <h3 class="setgrp">自定义档（含网盘 · Alist）</h3>
+  <div class="mut" style="font-size:11px;margin-bottom:8px">
+    自己挑要哪些类型的站点、各要几个，输出到独立地址（默认 /custom）。
+    顺序固定：CMS → jar → py → js → 网盘。<b>网盘（Alist / OpenList）是自定义档独有功能</b>，默认档不会输出网盘站点。
+  </div>
+  <div class="setv">
+    <div class="si"><span>启用自定义档(1开/0关)</span><input id="s_custom_on" type="number" min="0" max="1"></div>
+    <div class="si"><span>输出路径</span><input id="s_custom_path" type="text" style="width:140px" placeholder="custom"></div>
+    <div class="si"><span>主站名</span><input id="s_custom_name" type="text" style="width:140px" placeholder="自用"></div>
+    <div class="si"><span>首站</span><select id="s_custom_home" style="width:170px">
+      <option value="none">都不放，直接按类型排</option>
+      <option value="douban">豆瓣</option>
+      <option value="alist">网盘（Alist）</option>
+    </select></div>
+    <div class="si"><span>CMS 站数量</span><input id="s_custom_cms" type="number" min="0" max="50"></div>
+    <div class="si"><span>jar 站数量</span><input id="s_custom_jar" type="number" min="0" max="60"></div>
+    <div class="si"><span>py 站数量</span><input id="s_custom_py" type="number" min="0" max="30"></div>
+    <div class="si"><span>js 站数量</span><input id="s_custom_js" type="number" min="0" max="60"></div>
+    <div class="si"><span>网盘站点数量</span><input id="s_custom_pan" type="number" min="0" max="5"></div>
+  </div>
+  <div class="mut" style="font-size:11px;margin-top:6px">
+    和现有地址冲突的名字不能用（tvbox / cctv.m3u / status 等）。改完跑一轮聚合才生效。
+    首站选「网盘」或网盘数量 > 0 时会尝试输出网盘站点（需先配好下面的 Alist）。
+  </div>
+
+  <h3 class="setgrp">网盘（Alist / OpenList）配置 · 仅自定义档使用</h3>
+  <div class="mut" style="font-size:11px;margin-bottom:8px">
+    令牌只存在容器里，不会写进导出的备份文件。
+  </div>
+  <div class="setv">
     <div class="si"><span>Alist 地址</span><input id="s_alist_url" type="text" style="width:260px" placeholder="http://192.168.1.4:5255"></div>
     <div class="si"><span>令牌</span><input id="s_alist_token" type="password" style="width:260px" placeholder="Alist 后台 → 设置 → 其他 → 令牌"></div>
     <div class="si"><span>Alist 外部地址（有反代就填）</span><input id="s_alist_public" type="text" style="width:260px" placeholder="https://pan.example.com"></div>
@@ -450,30 +481,6 @@ td.ops .mini{margin-right:2px}
     <button onclick="testAlistPublic(this)">测试外部地址</button>
     <button class="pri" onclick="saveAlist(this)">保存网盘配置</button>
     <span id="alistTip" class="mut" style="font-size:11px"></span>
-  </div>
-
-  <h3 class="setgrp">自定义配置</h3>
-  <div class="mut" style="font-size:11px;margin-bottom:8px">
-    自己挑要哪些类型的站点、各要几个，输出到独立地址。适合「只想给电视留少量大站」或对外分享精简版。
-    顺序固定：CMS → jar → py → js → 网盘。
-  </div>
-  <div class="setv">
-    <div class="si"><span>启用自定义档(1开/0关)</span><input id="s_custom_on" type="number" min="0" max="1"></div>
-    <div class="si"><span>输出路径</span><input id="s_custom_path" type="text" style="width:140px" placeholder="custom"></div>
-    <div class="si"><span>主站名</span><input id="s_custom_name" type="text" style="width:140px" placeholder="自用"></div>
-    <div class="si"><span>首站</span><select id="s_custom_home" style="width:170px">
-      <option value="none">都不放，直接按类型排</option>
-      <option value="douban">豆瓣</option>
-      <option value="alist">网盘</option>
-    </select></div>
-    <div class="si"><span>CMS 站数量</span><input id="s_custom_cms" type="number" min="0" max="50"></div>
-    <div class="si"><span>jar 站数量</span><input id="s_custom_jar" type="number" min="0" max="60"></div>
-    <div class="si"><span>py 站数量</span><input id="s_custom_py" type="number" min="0" max="30"></div>
-    <div class="si"><span>js 站数量</span><input id="s_custom_js" type="number" min="0" max="60"></div>
-    <div class="si"><span>网盘站点数量</span><input id="s_custom_pan" type="number" min="0" max="5"></div>
-  </div>
-  <div class="mut" style="font-size:11px;margin-top:6px">
-    和现有地址冲突的名字不能用（tvbox / cctv.m3u / status 等）。改完跑一轮聚合才生效。
   </div>
 
   <div class="mut" id="rulesInfo" style="margin-top:12px;font-size:11px"></div>
@@ -702,7 +709,7 @@ function renderInner(o){
   const cDedup = c => c.deduped ?? Math.max(0, cProbed(c) - cMerged(c));
 
   const st = o.settings || {};
-  for(const k of ['active_max','merge_room','max_categories','embed_lives','stamp_name','stamp_suffix','ext_default','bench_latency','bench_every','config_days','max_configs','max_per_asset','live_active_n','live_big_days','live_small_days','speed_hours','interval_hours','live_lines_per','interval_mode','daily_at','update_mirror','home_site','alist_site','custom_path','custom_name','custom_home','custom_on','custom_cms','custom_jar','custom_py','custom_js','custom_pan','bench_days'])
+  for(const k of ['active_max','merge_room','max_categories','embed_lives','stamp_name','stamp_suffix','ext_default','bench_latency','bench_every','config_days','max_configs','max_per_asset','live_active_n','live_big_days','live_small_days','speed_hours','interval_hours','live_lines_per','interval_mode','daily_at','update_mirror','home_site','custom_path','custom_name','custom_home','custom_on','custom_cms','custom_jar','custom_py','custom_js','custom_pan','bench_days'])
     if(document.getElementById('s_' + k)) document.getElementById('s_' + k).value = st[k] ?? '';
   const ktb = document.getElementById('keepTypesBox');
   if(ktb && (o.type_defs || []).length){
@@ -1826,7 +1833,7 @@ async function saveSettings(){
     const el2 = document.getElementById('s_' + k);
     if(el2) body[k] = (el2.value || '').trim();
   }
-  for(const k of ['active_max','merge_room','max_categories','embed_lives','stamp_name','ext_default','bench_latency','bench_every','config_days','max_configs','max_per_asset','live_active_n','live_big_days','live_small_days','speed_hours','interval_hours','live_lines_per','alist_site','custom_on','custom_cms','custom_jar','custom_py','custom_js','custom_pan','bench_days']){
+  for(const k of ['active_max','merge_room','max_categories','embed_lives','stamp_name','ext_default','bench_latency','bench_every','config_days','max_configs','max_per_asset','live_active_n','live_big_days','live_small_days','speed_hours','interval_hours','live_lines_per','custom_on','custom_cms','custom_jar','custom_py','custom_js','custom_pan','bench_days']){
     const v = parseInt(document.getElementById('s_' + k).value, 10);
     if(!isNaN(v)) body[k] = v;
   }

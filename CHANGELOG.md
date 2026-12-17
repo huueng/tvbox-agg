@@ -1,5 +1,28 @@
 # 更新日志
 
+## 0.9.35 — 2026-12-17 网盘（Alist）并入自定义档
+
+### 规则
+
+- **默认档 `/tvbox` 不再输出网盘站点**；`home_site` 只剩 `douban` / `none`（老配置 `alist` 自动降级为 `none`）
+- **网盘 = 自定义档独有**：`custom_home=alist` 或 `custom_pan>0` 时，自定义档自己会建网盘站
+- 删设置 `alist_site`（35→34）
+- 自定义档选 `custom_home=douban` 不再依赖默认档有没有豆瓣：没有时自己用 `pick_douban_jar`
+  找 jar 建豆瓣首站（设 `spider`）
+
+### 面板
+
+- 设置页把「首页和网盘」拆成三块并排在一起：
+  「首页」（home_site / stamp_name / stamp_suffix）→
+  「自定义档（含网盘 · Alist）」（custom_* 9 项）→
+  「网盘（Alist / OpenList）配置 · 仅自定义档使用」（alist_url/token/public/relay/roots）
+- 去掉「输出网盘站点」输入；`home_site` 去掉 alist 选项
+
+### 文档/测试
+
+- docs/速查.md 同步；新增 TestCustom（takes by kind / 无 alist_site / 未启用不硬塞网盘），112 tests OK
+
+
 ## 0.9.34 — 2026-12-16 直播测活收紧
 
 抽测生产 cctv.m3u 24 条线路：当前只有 15 条连得上（62%）—— 失效线路还在输出。
